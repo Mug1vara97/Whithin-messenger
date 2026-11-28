@@ -581,7 +581,11 @@ public partial class AppHub
                 throw new HubException("Пользователь не авторизован");
             }
 
-            if (targetUserId == currentUserId.Value)
+            var clearingOwnRestriction = targetUserId == currentUserId.Value
+                && muteMic != true
+                && deafen != true
+                && (muteMic == false || deafen == false);
+            if (targetUserId == currentUserId.Value && !clearingOwnRestriction)
             {
                 throw new HubException("Нельзя применить модерацию к самому себе");
             }
