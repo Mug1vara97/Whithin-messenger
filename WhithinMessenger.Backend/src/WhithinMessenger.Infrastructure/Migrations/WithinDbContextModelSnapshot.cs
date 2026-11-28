@@ -1603,6 +1603,53 @@ namespace WhithinMessenger.Infrastructure.Migrations
                     b.ToTable("UserProfiles");
                 });
 
+            modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerFolder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Expanded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Position");
+
+                    b.ToTable("UserServerFolders");
+                });
+
+            modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerFolderServer", b =>
+                {
+                    b.Property<Guid>("FolderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ServerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.HasKey("FolderId", "ServerId");
+
+                    b.HasIndex("ServerId");
+
+                    b.ToTable("UserServerFolderServers");
+                });
+
             modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerOrder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2313,6 +2360,36 @@ namespace WhithinMessenger.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerFolder", b =>
+                {
+                    b.HasOne("WhithinMessenger.Domain.Models.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerFolderServer", b =>
+                {
+                    b.HasOne("WhithinMessenger.Domain.Models.UserServerFolder", "Folder")
+                        .WithMany("Servers")
+                        .HasForeignKey("FolderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("WhithinMessenger.Domain.Models.Server", "Server")
+                        .WithMany()
+                        .HasForeignKey("ServerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Folder");
+
+                    b.Navigation("Server");
+                });
+
             modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerOrder", b =>
                 {
                     b.HasOne("WhithinMessenger.Domain.Models.Server", "Server")
@@ -2493,6 +2570,11 @@ namespace WhithinMessenger.Infrastructure.Migrations
             modelBuilder.Entity("WhithinMessenger.Domain.Models.StickerPack", b =>
                 {
                     b.Navigation("Stickers");
+                });
+
+            modelBuilder.Entity("WhithinMessenger.Domain.Models.UserServerFolder", b =>
+                {
+                    b.Navigation("Servers");
                 });
 #pragma warning restore 612, 618
         }

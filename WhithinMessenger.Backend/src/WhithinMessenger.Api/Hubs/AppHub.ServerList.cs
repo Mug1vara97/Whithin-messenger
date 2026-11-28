@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using WhithinMessenger.Application.CommandsAndQueries.Servers;
 using WhithinMessenger.Domain.Interfaces;
+using WhithinMessenger.Domain.Models;
 using System.Security.Claims;
 
 namespace WhithinMessenger.Api.Hubs;
@@ -198,4 +199,72 @@ public partial class AppHub
         }
     }
 
+    public async Task<object?> GetServerFolders()
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            if (userId == null)
+            {
+                await Clients.Caller.SendAsync("Error", "Пользователь не авторизован");
+                return null;
+            }
+
+            var folders = await _serverRepository.GetUserServerFoldersAsync(userId.Value, Context.ConnectionAborted);
+            return folders.Select(folder => new
+            {
+                id = folder.Id,
+                name = folder.Name,
+                expanded = folder.Expanded,
+                serverIds = folder.Servers
+                    .OrderBy(server => server.Position)
+                    .Select(server => server.ServerId)
+                    .ToList()
+            }).ToList();
+        }
+        catch (Exception ex)
+        {
+            await Clients.Caller.SendAsync("Error", $"Ошибка при получении папок серверов: {ex.Message}");
+            return null;
+        }
+    }
+
+    public async Task SaveServerFolders(List<ServerFolderInput>? folders)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            if (userId == null)
+            {
+                await Clients.Caller.SendAsync("Error", "Пользователь не авторизован");
+                return;
+            }
+
+            var writes = (folders ?? [])
+                .Select(folder => new UserServerFolderWrite
+                {
+                    Id = folder.Id,
+                    Name = folder.Name ?? string.Empty,
+                    Expanded = folder.Expanded,
+                    ServerIds = folder.ServerIds ?? []
+                })
+                .ToList();
+
+            await _serverRepository.SaveUserServerFoldersAsync(userId.Value, writes, Context.ConnectionAborted);
+            await Clients.Group(HubGroups.ServerList(userId.Value)).SendAsync("ServerListUpdated");
+        }
+        catch (Exception ex)
+        {
+            await Clients.Caller.SendAsync("Error", $"Ошибка при сохранении папок серверов: {ex.Message}");
+        }
+    }
+
+}
+
+public sealed class ServerFolderInput
+{
+    public Guid Id { get; set; }
+    public string? Name { get; set; }
+    public bool Expanded { get; set; } = true;
+    public List<Guid>? ServerIds { get; set; }
 }

@@ -96,7 +96,119 @@ public class ServerRepository : IServerRepository
             }
         }
 
+        await RemoveFolderServersUserLeftAsync(userId, memberServerSet, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<List<UserServerFolder>> GetUserServerFoldersAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var memberServerIds = await _context.ServerMembers
+            .AsNoTracking()
+            .Where(sm => sm.UserId == userId)
+            .Select(sm => sm.ServerId)
+            .ToListAsync(cancellationToken);
+        var memberServerSet = memberServerIds.ToHashSet();
+
+        var folders = await _context.UserServerFolders
+            .AsNoTracking()
+            .Include(folder => folder.Servers)
+            .Where(folder => folder.UserId == userId)
+            .OrderBy(folder => folder.Position)
+            .ToListAsync(cancellationToken);
+
+        foreach (var folder in folders)
+        {
+            folder.Servers = folder.Servers
+                .Where(server => memberServerSet.Contains(server.ServerId))
+                .OrderBy(server => server.Position)
+                .ToList();
+        }
+
+        return folders.Where(folder => folder.Servers.Count > 0).ToList();
+    }
+
+    public async Task SaveUserServerFoldersAsync(
+        Guid userId,
+        IReadOnlyList<UserServerFolderWrite> folders,
+        CancellationToken cancellationToken = default)
+    {
+        var memberServerIds = await _context.ServerMembers
+            .Where(sm => sm.UserId == userId)
+            .Select(sm => sm.ServerId)
+            .ToListAsync(cancellationToken);
+        var memberServerSet = memberServerIds.ToHashSet();
+
+        var cleaned = new List<(Guid Id, string Name, bool Expanded, List<Guid> ServerIds)>();
+        var seenServers = new HashSet<Guid>();
+        foreach (var folder in folders ?? Array.Empty<UserServerFolderWrite>())
+        {
+            var name = (folder.Name ?? string.Empty).Trim();
+            if (name.Length == 0)
+            {
+                continue;
+            }
+
+            if (name.Length > 32)
+            {
+                name = name[..32];
+            }
+
+            var serverIds = (folder.ServerIds ?? Array.Empty<Guid>())
+                .Where(id => id != Guid.Empty && memberServerSet.Contains(id) && seenServers.Add(id))
+                .ToList();
+            if (serverIds.Count == 0)
+            {
+                continue;
+            }
+
+            cleaned.Add((folder.Id == Guid.Empty ? Guid.NewGuid() : folder.Id, name, folder.Expanded, serverIds));
+        }
+
+        var existing = await _context.UserServerFolders
+            .Where(folder => folder.UserId == userId)
+            .ToListAsync(cancellationToken);
+        if (existing.Count > 0)
+        {
+            _context.UserServerFolders.RemoveRange(existing);
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        for (var index = 0; index < cleaned.Count; index++)
+        {
+            var item = cleaned[index];
+            _context.UserServerFolders.Add(new UserServerFolder
+            {
+                Id = item.Id,
+                UserId = userId,
+                Name = item.Name,
+                Position = index,
+                Expanded = item.Expanded,
+                Servers = item.ServerIds.Select((serverId, position) => new UserServerFolderServer
+                {
+                    ServerId = serverId,
+                    Position = position
+                }).ToList()
+            });
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task RemoveFolderServersUserLeftAsync(
+        Guid userId,
+        HashSet<Guid> memberServerSet,
+        CancellationToken cancellationToken)
+    {
+        var links = await _context.UserServerFolderServers
+            .Include(link => link.Folder)
+            .Where(link => link.Folder.UserId == userId)
+            .ToListAsync(cancellationToken);
+
+        var stale = links.Where(link => !memberServerSet.Contains(link.ServerId)).ToList();
+        if (stale.Count > 0)
+        {
+            _context.UserServerFolderServers.RemoveRange(stale);
+        }
     }
 
     public async Task<Server> CreateAsync(Server server, CancellationToken cancellationToken = default)

@@ -21,6 +21,8 @@ public class WithinDbContext : IdentityDbContext<ApplicationUser, IdentityRole<G
     public DbSet<ServerRole> ServerRoles { get; set; }
     public DbSet<UserServerRole> UserServerRoles { get; set; }
     public DbSet<UserServerOrder> UserServerOrders { get; set; }
+    public DbSet<UserServerFolder> UserServerFolders { get; set; }
+    public DbSet<UserServerFolderServer> UserServerFolderServers { get; set; }
     public DbSet<ServerAuditLog> ServerAuditLogs { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
     public DbSet<Notification> Notifications { get; set; }
