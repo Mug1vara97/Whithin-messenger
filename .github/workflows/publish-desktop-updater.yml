@@ -1,0 +1,86 @@
+name: Publish Windows updater metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing desktop release tag to publish updater metadata for
+        required: true
+        default: desktop-v0.2.33
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  publish-updater:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'desktop-v')
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: tauri-desktop
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      GH_TOKEN: ${{ github.token }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Tauri CLI
+        run: npm ci
+
+      - name: Sign release and publish updater manifest
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw "Set the TAURI_SIGNING_PRIVATE_KEY repository Actions secret to the private key matching tauri.conf.json's updater public key."
+          }
+
+          $releaseDir = Join-Path $env:RUNNER_TEMP "desktop-release"
+          New-Item -ItemType Directory -Force -Path $releaseDir | Out-Null
+          gh release download $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --pattern "Whithin_*_x64-setup.exe" --dir $releaseDir
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the Windows installer for $env:RELEASE_TAG" }
+
+          $installers = @(Get-ChildItem -LiteralPath $releaseDir -Filter "Whithin_*_x64-setup.exe" -File)
+          if ($installers.Count -ne 1) { throw "Expected one Windows installer for $env:RELEASE_TAG; found $($installers.Count)" }
+          $installer = $installers[0]
+          if ($installer.BaseName -notmatch '^Whithin_(.+)_x64-setup$') { throw "Unexpected installer name: $($installer.Name)" }
+          $version = $Matches[1]
+          if ($env:RELEASE_TAG -ne "desktop-v$version") { throw "Release tag $env:RELEASE_TAG does not match installer version $version" }
+
+          $signArgs = @("tauri", "signer", "sign", "--private-key", $env:TAURI_SIGNING_PRIVATE_KEY, "--app-version", $version)
+          if (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) {
+            $signArgs += @("--password", $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+          }
+          $signArgs += $installer.FullName
+          npx @signArgs
+          if ($LASTEXITCODE -ne 0) { throw "Could not sign $($installer.Name)" }
+
+          $signaturePath = "$($installer.FullName).sig"
+          if (-not (Test-Path -LiteralPath $signaturePath)) { throw "Signature was not created: $signaturePath" }
+          $signature = (Get-Content -LiteralPath $signaturePath -Raw).Trim()
+          $release = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json body | ConvertFrom-Json
+          $manifest = @{
+            version = $version
+            notes = $release.body
+            pub_date = [DateTime]::UtcNow.ToString("o")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $signature
+                url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:RELEASE_TAG/$($installer.Name)"
+              }
+            }
+          }
+          $manifestPath = Join-Path $releaseDir "latest.json"
+          $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+
+          gh release upload $env:RELEASE_TAG $signaturePath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload updater metadata to $env:RELEASE_TAG" }
