@@ -110,7 +110,7 @@ namespace WhithinMessenger.Infrastructure.Repositories
             chats.Insert(0, savedChat);
 
             await ApplyUnreadCountsAsync(chats, userId, cancellationToken);
-            await ApplyLastMessagePreviewsAsync(chats, cancellationToken);
+            await ApplyLastMessagePreviewsAsync(chats, userId, cancellationToken);
             return chats;
         }
 
@@ -220,7 +220,10 @@ namespace WhithinMessenger.Infrastructure.Repositories
             }
         }
 
-        private async Task ApplyLastMessagePreviewsAsync(List<ChatInfo> chats, CancellationToken cancellationToken)
+        private async Task ApplyLastMessagePreviewsAsync(
+            List<ChatInfo> chats,
+            Guid userId,
+            CancellationToken cancellationToken)
         {
             if (chats.Count == 0)
             {
@@ -280,11 +283,49 @@ namespace WhithinMessenger.Infrastructure.Repositories
                 .GroupBy(m => m.ChatId)
                 .ToDictionary(g => g.Key, g => g.First());
 
+            var ownLastMessageIds = lastMessages
+                .Where(message => message.UserId == userId)
+                .Select(message => message.Id)
+                .ToList();
+            var memberCounts = await _context.Members
+                .AsNoTracking()
+                .Where(member => chatIds.Contains(member.ChatId))
+                .GroupBy(member => member.ChatId)
+                .Select(group => new { ChatId = group.Key, Count = group.Count() })
+                .ToDictionaryAsync(item => item.ChatId, item => item.Count, cancellationToken);
+
+            var readCounts = ownLastMessageIds.Count == 0
+                ? new Dictionary<Guid, int>()
+                : await _context.MessageReads
+                    .AsNoTracking()
+                    .Where(receipt => ownLastMessageIds.Contains(receipt.MessageId) && receipt.UserId != userId)
+                    .GroupBy(receipt => receipt.MessageId)
+                    .Select(group => new { MessageId = group.Key, Count = group.Count() })
+                    .ToDictionaryAsync(item => item.MessageId, item => item.Count, cancellationToken);
+            var deliveredCounts = ownLastMessageIds.Count == 0
+                ? new Dictionary<Guid, int>()
+                : await _context.MessageDeliveries
+                    .AsNoTracking()
+                    .Where(receipt => ownLastMessageIds.Contains(receipt.MessageId) && receipt.UserId != userId)
+                    .GroupBy(receipt => receipt.MessageId)
+                    .Select(group => new { MessageId = group.Key, Count = group.Count() })
+                    .ToDictionaryAsync(item => item.MessageId, item => item.Count, cancellationToken);
+
             foreach (var chat in chats)
             {
                 if (previewByChatId.TryGetValue(chat.ChatId, out var message))
                 {
                     ApplyLastMessagePreview(chat, message);
+                    chat.LastMessageId = message.Id;
+                    chat.LastMessageStatus = null;
+                    if (message.UserId == userId && !chat.IsSavedMessages)
+                    {
+                        var recipientCount = Math.Max(0, memberCounts.GetValueOrDefault(chat.ChatId) - 1);
+                        chat.LastMessageStatus = MessageStatusHelper.Resolve(
+                            recipientCount,
+                            deliveredCounts.GetValueOrDefault(message.Id),
+                            readCounts.GetValueOrDefault(message.Id));
+                    }
                 }
             }
         }

@@ -136,7 +136,9 @@ internal sealed class UserListCacheService : IUserListCacheService
         }
     }
 
-    private static string UserChatsKey(Guid userId) => $"user-chats:{userId:D}";
+    // Bump the key version when the chat list wire model changes; otherwise Redis can
+    // keep deserializing an older payload without the last-message receipt metadata.
+    private static string UserChatsKey(Guid userId) => $"user-chats:v2:{userId:D}";
 
     private static string UserServersKey(Guid userId) => $"user-servers:{userId:D}";
 }

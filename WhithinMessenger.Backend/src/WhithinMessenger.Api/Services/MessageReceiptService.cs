@@ -102,8 +102,14 @@ public class MessageReceiptService : IMessageReceiptService
             return;
         }
 
-        await _groupChatHub.Clients.Group(HubGroups.Chat(chatId))
-            .SendAsync("MessageStatusChanged", messageId, status, cancellationToken);
+        // The sender may be browsing the chat list without having joined this chat's
+        // SignalR group. Broadcast to the sender's per-user group as well so the list
+        // can update its last-message checkmarks in real time.
+        await Task.WhenAll(
+            _groupChatHub.Clients.Group(HubGroups.Chat(chatId))
+                .SendAsync("MessageStatusChanged", messageId, status, cancellationToken),
+            _groupChatHub.Clients.Group(HubGroups.User(senderUserId.Value))
+                .SendAsync("MessageStatusChanged", messageId, status, cancellationToken));
     }
 
     private async Task<bool> IsRecipientReachableAsync(Guid userId, CancellationToken cancellationToken)

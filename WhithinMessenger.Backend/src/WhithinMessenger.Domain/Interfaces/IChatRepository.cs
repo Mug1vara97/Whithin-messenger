@@ -41,6 +41,8 @@ namespace WhithinMessenger.Domain.Interfaces
         public bool IsSavedMessages { get; init; }
         public string? LastMessage { get; set; }
         public DateTimeOffset LastMessageTime { get; init; }
+        public Guid? LastMessageId { get; set; }
+        public string? LastMessageStatus { get; set; }
         public int LastMessageEncryptionVersion { get; set; }
         public string? LastMessageEncryptedPayload { get; set; }
         public Guid? LastMessageSenderId { get; set; }
