@@ -323,7 +323,10 @@ enum HostCommand {
     },
     Play,
     Pause,
+    #[serde(rename_all = "camelCase")]
     Seek {
+        token: u64,
+        seek_id: u64,
         position: f64,
     },
     Volume {
@@ -342,6 +345,10 @@ enum HostMessage {
         token: u64,
         error: String,
     },
+    SeekFinished {
+        token: u64,
+        seek_id: u64,
+    },
     Disconnected,
 }
 
@@ -351,6 +358,24 @@ struct Track {
     download: Arc<Download>,
     duration: f64,
     finished: bool,
+    seek_id: u64,
+    seeking: bool,
+    queued_seek: Option<(u64, f64)>,
+}
+
+impl Track {
+    fn start_seek(&mut self, seek_id: u64, position: f64, tx: &mpsc::Sender<HostMessage>) {
+        self.seeking = true;
+        let player = self.player.clone();
+        let token = self.token;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = player.try_seek(Duration::from_secs_f64(position)) {
+                eprintln!("[music-audio-host] seek failed: {error}");
+            }
+            let _ = tx.send(HostMessage::SeekFinished { token, seek_id });
+        });
+    }
 }
 
 fn host_main(port: u16, token: &str) -> Result<(), String> {
@@ -393,7 +418,7 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
 
     let mut sink: Option<rodio::MixerDeviceSink> = None;
     let mut track: Option<Track> = None;
-    let mut pending: Option<(u64, Arc<Download>, f64)> = None;
+    let mut pending: Option<(u64, Arc<Download>, f64, u64)> = None;
     let mut volume: f32 = 1.0;
     let mut playing = false;
 
@@ -411,13 +436,13 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                         old.player.stop();
                         old.download.cancel();
                     }
-                    if let Some((_, old, _)) = pending.take() {
+                    if let Some((_, old, _, _)) = pending.take() {
                         old.cancel();
                     }
                     volume = v;
                     playing = play;
                     let download = Download::start(url, user_agent, size);
-                    pending = Some((token, download.clone(), start));
+                    pending = Some((token, download.clone(), start, 0));
                     emit(json!({ "event": "loading", "token": token }));
                     let tx = tx.clone();
                     std::thread::spawn(move || {
@@ -452,15 +477,24 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                         t.player.pause();
                     }
                 }
-                HostCommand::Seek { position } => {
-                    if let Some(t) = &mut track {
-                        t.finished = false;
-                        let player = t.player.clone();
-                        std::thread::spawn(move || {
-                            let _ = player.try_seek(Duration::from_secs_f64(position.max(0.0)));
-                        });
-                    } else if let Some(p) = &mut pending {
+                HostCommand::Seek { token, seek_id, position } => {
+                    let Some(position) = Duration::try_from_secs_f64(position.max(0.0)).ok() else {
+                        continue;
+                    };
+                    let position = position.as_secs_f64();
+                    if let Some(t) = track.as_mut().filter(|t| t.token == token) {
+                        if seek_id <= t.seek_id {
+                            continue;
+                        }
+                        t.seek_id = seek_id;
+                        if t.seeking {
+                            t.queued_seek = Some((seek_id, position));
+                        } else if !t.finished {
+                            t.start_seek(seek_id, position, &tx);
+                        }
+                    } else if let Some(p) = pending.as_mut().filter(|p| p.0 == token && seek_id > p.3) {
                         p.2 = position;
+                        p.3 = seek_id;
                     }
                 }
                 HostCommand::Volume { value } => {
@@ -475,7 +509,7 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                         old.player.stop();
                         old.download.cancel();
                     }
-                    if let Some((_, old, _)) = pending.take() {
+                    if let Some((_, old, _, _)) = pending.take() {
                         old.cancel();
                     }
                 }
@@ -484,7 +518,7 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                 if pending.as_ref().is_none_or(|p| p.0 != token) {
                     continue;
                 }
-                let (_, download, start) = pending.take().expect("pending checked");
+                let (_, download, start, seek_id) = pending.take().expect("pending checked");
                 if sink.is_none() {
                     match rodio::DeviceSinkBuilder::open_default_sink() {
                         Ok(mut s) => {
@@ -505,14 +539,15 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                     player.pause();
                 }
                 player.append(decoder);
-                if start > 0.5 {
-                    let seeker = player.clone();
-                    std::thread::spawn(move || {
-                        let _ = seeker.try_seek(Duration::from_secs_f64(start));
-                    });
+                let mut next = Track {
+                    token, player, download, duration, finished: false,
+                    seek_id, seeking: false, queued_seek: None,
+                };
+                if start > 0.0 {
+                    next.start_seek(seek_id, start, &tx);
                 }
                 emit(json!({ "event": "ready", "token": token, "duration": duration }));
-                track = Some(Track { token, player, download, duration, finished: false });
+                track = Some(next);
             }
             Some(HostMessage::Failed { token, error }) => {
                 if pending.as_ref().is_some_and(|p| p.0 == token) {
@@ -520,11 +555,20 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                     emit(json!({ "event": "error", "token": token, "message": error }));
                 }
             }
+            Some(HostMessage::SeekFinished { token, seek_id }) => {
+                if let Some(t) = track.as_mut().filter(|t| t.token == token) {
+                    if let Some((next_id, position)) = t.queued_seek.take() {
+                        t.start_seek(next_id, position, &tx);
+                    } else if t.seek_id == seek_id {
+                        t.seeking = false;
+                    }
+                }
+            }
             None => {}
         }
 
         if let Some(t) = &mut track {
-            if t.finished {
+            if t.finished || t.seeking {
                 continue;
             }
             if t.player.empty() {
@@ -539,6 +583,7 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                 "event": "time",
                 "token": t.token,
                 "position": t.player.get_pos().as_secs_f64(),
+                "seekId": t.seek_id,
                 "duration": t.duration,
                 "playing": !t.player.is_paused(),
                 "buffering": t.download.is_waiting(),

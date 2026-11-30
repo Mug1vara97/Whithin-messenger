@@ -162,12 +162,9 @@
     '<path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2z"/></svg>Мессенджер</button>' +
     '<button type="button" class="wpn__item" data-section="music">' +
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
-    '<path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>Музыка</button>' +
-    '<button type="button" class="wpn__item" data-section="cinema">' +
-    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
-    '<path d="M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 3v2h2V7zm14 0v2h2V7zM4 11v2h2v-2zm14 0v2h2v-2zM4 15v2h2v-2zm14 0v2h2v-2zM9.5 8.5v7l5.5-3.5z"/></svg>Кино</button>';
+    '<path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3z"/></svg>Музыка</button>';
 
-  /** Titlebar switch between the site, music and cinema: the active pill slides, a soft one follows the pointer. */
+  /** Titlebar switch between the site and music: the active pill slides, a soft one follows the pointer. */
   function createPillNav(onSelect) {
     if (!document.getElementById(`${PILL_NAV_ID}-style`)) {
       const style = document.createElement('style');
@@ -369,7 +366,6 @@
       pillNav?.setSection(section);
     };
     listen('music-visibility', track('music'));
-    listen('cinema-visibility', track('cinema'));
     const select = (target) => {
       if (target === 'site') {
         if (section !== 'site') invoke(`${section}_show`, { visible: false }).catch(() => {});

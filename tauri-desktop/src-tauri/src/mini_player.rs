@@ -7,8 +7,8 @@ use tauri::menu::MenuItem;
 use tauri::{AppHandle, Emitter, EventTarget, Listener, Manager, WebviewWindowBuilder, Wry};
 
 pub const LABEL: &str = "mini-player";
-const WIDTH: f64 = 360.0;
-const HEIGHT: f64 = 96.0;
+const WIDTH: f64 = 352.0;
+const HEIGHT: f64 = 172.0;
 const MARGIN: f64 = 16.0;
 
 pub struct TrayMusicItems {

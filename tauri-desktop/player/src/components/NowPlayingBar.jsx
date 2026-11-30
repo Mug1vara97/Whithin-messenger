@@ -1,6 +1,5 @@
 import { ArtistLink } from './Cards';
 import { Cover } from './Cover';
-import { ElasticSlider } from './ElasticSlider';
 import { Icon } from './Icon';
 import { Slider } from './Slider';
 import { formatTime } from '../lib/format';
@@ -88,7 +87,7 @@ export function NowPlayingBar({ queueOpen, onToggleQueue }) {
         </div>
         <div className="now-bar__progress">
           <span>{formatTime(position)}</span>
-          <Slider value={position} max={duration} onCommit={actions.seek} label="Позиция" />
+          <Slider key={track?.videoId} value={position} max={duration} step="any" onCommit={actions.seek} label="Перемотка" />
           <span>{formatTime(duration)}</span>
         </div>
       </div>
@@ -113,7 +112,7 @@ export function NowPlayingBar({ queueOpen, onToggleQueue }) {
         <button type="button" className="icon-btn" onClick={actions.toggleMute} title={volume > 0 ? 'Без звука' : 'Включить звук'}>
           <Icon name={volume > 0 ? 'volume' : 'mute'} size={18} />
         </button>
-        <ElasticSlider value={volume} onChange={actions.setVolume} className="es--volume" label="Громкость" thickness={4} activeThickness={8} />
+        <Slider value={volume} max={1} step={0.01} onChange={actions.setVolume} className="slider--volume" label="Громкость" />
       </div>
     </footer>
   );

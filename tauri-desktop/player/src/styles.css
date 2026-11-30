@@ -1541,61 +1541,6 @@ input {
   padding-right: 8px;
 }
 
-/* ---------- Slider ---------- */
-
-.slider {
-  flex: 1;
-  min-width: 0;
-  height: 12px;
-  margin: 0;
-  background: transparent;
-  appearance: none;
-  cursor: pointer;
-}
-
-.slider--volume {
-  flex: 0 1 96px;
-}
-
-.slider::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(
-    90deg,
-    var(--text) var(--pct),
-    color-mix(in srgb, var(--text) 25%, transparent) var(--pct)
-  );
-}
-
-.slider:hover::-webkit-slider-runnable-track,
-.slider:active::-webkit-slider-runnable-track {
-  background: linear-gradient(
-    90deg,
-    var(--primary) var(--pct),
-    color-mix(in srgb, var(--text) 25%, transparent) var(--pct)
-  );
-}
-
-.slider::-webkit-slider-thumb {
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -4px;
-  border-radius: 50%;
-  background: var(--text);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.5);
-  opacity: 0;
-}
-
-.slider:hover::-webkit-slider-thumb,
-.slider:active::-webkit-slider-thumb {
-  opacity: 1;
-}
-
-.slider:focus {
-  outline: none;
-}
-
 /* ---------- Frosted glass (site's transparent mode, see lib/theme.js) ---------- */
 
 [data-frosted] body {

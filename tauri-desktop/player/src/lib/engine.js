@@ -14,6 +14,23 @@ listen('music-audio', dispatch);
 
 const command = (payload) => invoke('music_audio_command', { command: payload }).catch(() => {});
 
+let sendingVolume = false;
+let queuedVolume;
+async function setVolume(value) {
+  queuedVolume = value;
+  if (sendingVolume) return;
+  sendingVolume = true;
+  try {
+    while (queuedVolume !== undefined) {
+      const next = queuedVolume;
+      queuedVolume = undefined;
+      await command({ cmd: 'volume', value: next });
+    }
+  } finally {
+    sendingVolume = false;
+  }
+}
+
 export const engine = {
   load(videoId, { start = 0, play = true, volume = 1, fresh = false } = {}) {
     token += 1;
@@ -26,8 +43,9 @@ export const engine = {
   play: () => command({ cmd: 'play' }),
   pause: () => command({ cmd: 'pause' }),
   stop: () => command({ cmd: 'stop' }),
-  seek: (position) => command({ cmd: 'seek', position }),
-  setVolume: (value) => command({ cmd: 'volume', value }),
+  seek: (position, seekId, loadToken) =>
+    invoke('music_audio_command', { command: { cmd: 'seek', position, seekId, token: loadToken } }),
+  setVolume,
   subscribe(fn) {
     subscribers.add(fn);
     return () => subscribers.delete(fn);

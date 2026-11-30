@@ -1,14 +1,17 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 /** Spotify-like range: fill follows the value, the thumb shows on hover; commits on release. */
-export function Slider({ value, max, onChange, onCommit, className = '', label }) {
+export function Slider({ value, max, step = 1, onChange, onCommit, className = '', label }) {
   const [draft, setDraft] = useState(null);
-  const shown = draft ?? value;
-  const pct = max > 0 ? Math.min(100, (shown / max) * 100) : 0;
+  const latest = useRef(null);
+  const shown = Math.max(0, Math.min(max, draft ?? value));
+  const pct = max > 0 ? (shown / max) * 100 : 0;
 
   const commit = () => {
-    if (draft === null) return;
-    onCommit?.(draft);
+    if (latest.current === null) return;
+    const next = latest.current;
+    latest.current = null;
+    onCommit?.(next);
     setDraft(null);
   };
 
@@ -18,16 +21,21 @@ export function Slider({ value, max, onChange, onCommit, className = '', label }
       className={`slider ${className}`}
       min={0}
       max={max || 1}
-      step="any"
+      step={step}
+      disabled={max <= 0}
       value={shown}
       aria-label={label}
       style={{ '--pct': `${pct}%` }}
       onChange={(e) => {
         const next = Number(e.target.value);
-        if (onCommit) setDraft(next);
+        if (onCommit) {
+          latest.current = next;
+          setDraft(next);
+        }
         onChange?.(next);
       }}
       onPointerUp={commit}
+      onPointerCancel={commit}
       onKeyUp={commit}
       onBlur={commit}
     />

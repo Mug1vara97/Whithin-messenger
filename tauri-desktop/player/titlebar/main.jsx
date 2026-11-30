@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import sliderCss from '../src/elastic-slider.css?inline';
+import sliderCss from '../src/components/slider.css?inline';
 import css from './titlebar.css?inline';
 import { TitlebarPlayer } from './TitlebarPlayer';
 

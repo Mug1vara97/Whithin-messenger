@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ElasticSlider } from '../src/components/ElasticSlider';
 import { Icon } from '../src/components/Icon';
+import { Slider } from '../src/components/Slider';
 import { formatTime } from '../src/lib/format';
 import { imageSrc, retryDirect } from '../src/lib/image';
+import { sendMusicAction as send, useRemoteSlider } from '../src/lib/remoteControls';
 import { StrokeIcon } from './icons';
-
-const PLAYER = { kind: 'Webview', label: 'music' };
-
-const send = (action, value) => window.__TAURI__.event.emitTo(PLAYER, 'music-remote', { action, value }).catch(() => {});
 
 function Cover({ url, size, className = '' }) {
   const [broken, setBroken] = useState(false);
@@ -41,7 +38,7 @@ export function TitlebarPlayer() {
       listen('music-now', (e) => setNow(e.payload)),
       listen('music-visibility', (e) => setPlayerOpen(Boolean(e.payload))),
     ];
-    send('sync');
+    Promise.all(offs).then(() => send('sync')).catch(() => {});
     return () => offs.forEach((off) => off.then((fn) => fn()));
   }, []);
 
@@ -60,6 +57,9 @@ export function TitlebarPlayer() {
   }, [open]);
 
   const track = now?.track;
+  const duration = now?.duration || 0;
+  const [position, seek] = useRemoteSlider(now, 'seek', duration ? Math.min(now.position, duration) : 0, track?.videoId);
+  const [volume, setVolume] = useRemoteSlider(now, 'setVolume', now?.volume ?? 0);
   const hasTrack = Boolean(track);
   useEffect(() => {
     if (!hasTrack || playerOpen) setOpen(false);
@@ -67,7 +67,6 @@ export function TitlebarPlayer() {
 
   if (!track || playerOpen) return null;
 
-  const duration = now.duration || 0;
   const playIcon = now.playing ? 'pause' : 'play';
 
   return (
@@ -108,17 +107,17 @@ export function TitlebarPlayer() {
           </button>
 
           <div className="esd-player__seek">
-            <ElasticSlider
-              value={duration ? Math.min(now.position, duration) : 0}
-              max={duration || 1}
-              onChangeEnd={(value) => duration && send('seek', value)}
-              label="Позиция"
-              thickness={5}
-              activeThickness={9}
+            <Slider
+              key={track.videoId}
+              value={position}
+              max={duration}
+              step="any"
+              onCommit={seek}
+              label="Перемотка"
             />
             <div className="esd-player__times">
-              <span>{formatTime(now.position)}</span>
-              <span>{duration ? `−${formatTime(Math.max(0, duration - now.position))}` : ''}</span>
+              <span>{formatTime(position)}</span>
+              <span>{duration ? `−${formatTime(Math.max(0, duration - position))}` : ''}</span>
             </div>
           </div>
 
@@ -161,16 +160,16 @@ export function TitlebarPlayer() {
               type="button"
               className="esd-volume-btn"
               onClick={() => send('toggleMute')}
-              title={now.volume > 0 ? 'Без звука' : 'Включить звук'}
+              title={volume > 0 ? 'Без звука' : 'Включить звук'}
             >
-              <StrokeIcon name={now.volume > 0 ? 'volumeHigh' : 'volumeMute'} size={18} />
+              <StrokeIcon name={volume > 0 ? 'volumeHigh' : 'volumeMute'} size={18} />
             </button>
-            <ElasticSlider
-              value={now.volume}
-              onChange={(value) => send('setVolume', value)}
+            <Slider
+              value={volume}
+              max={1}
+              step={0.01}
+              onCommit={setVolume}
               label="Громкость"
-              thickness={5}
-              activeThickness={9}
             />
             <button
               type="button"

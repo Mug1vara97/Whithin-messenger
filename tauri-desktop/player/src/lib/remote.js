@@ -10,6 +10,7 @@ import { emitTo, listen } from './tauri';
 const SITE = { kind: 'Webview', label: 'main' };
 const MINI = { kind: 'WebviewWindow', label: 'mini-player' };
 const MIN_INTERVAL_MS = 250;
+const acknowledged = {};
 
 function snapshot() {
   const player = usePlayer.getState();
@@ -28,6 +29,7 @@ function snapshot() {
     position: player.position,
     duration: player.duration,
     volume: player.volume,
+    acknowledged: { ...acknowledged },
     shuffle: player.shuffle,
     repeat: player.repeat,
     error: player.error,
@@ -67,7 +69,14 @@ export function initRemote() {
   usePlayer.subscribe(publish);
   useLibrary.subscribe((state, previous) => state.ids !== previous.ids && publish());
   listen('music-remote', (payload) => {
-    ACTIONS[payload?.action]?.(payload.value);
+    const action = payload?.action;
+    if (!Object.hasOwn(ACTIONS, action)) return;
+    const trackChanged = action === 'seek' && typeof payload.requestId === 'string' &&
+      payload.trackId !== usePlayer.getState().current()?.videoId;
+    if (!trackChanged) ACTIONS[action](payload.value);
+    if ((action === 'seek' || action === 'setVolume') && typeof payload.requestId === 'string') {
+      acknowledged[action] = payload.requestId;
+    }
     publish();
   });
   publish();

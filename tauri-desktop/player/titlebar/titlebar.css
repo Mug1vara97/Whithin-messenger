@@ -1,4 +1,4 @@
-﻿:host {
+:host {
   all: initial;
   position: fixed;
   top: 0;
@@ -250,10 +250,6 @@ svg {
   min-width: 0;
 }
 
-.esd-player__volume .es {
-  flex: 1;
-}
-
 .esd-volume-btn {
   display: grid;
   place-items: center;
@@ -323,37 +319,11 @@ svg {
   line-height: 1;
 }
 
-/* Slider tuned to the demo: dimmed at rest, white fill, 34px hit area. */
-.esd-player .es {
-  gap: 12px;
-  opacity: 0.7;
-  color: var(--esd-text);
-  transition: opacity 0.25s ease;
+.esd-player .slider {
+  --text: var(--esd-text);
 }
 
-.esd-player .es--active {
-  opacity: 1;
-}
-
-.esd-player .es__hit {
-  height: 28px;
-  cursor: grab;
-}
-
-.esd-player .es__hit:active {
-  cursor: grabbing;
-}
-
-.esd-player .es__track {
-  background: var(--esd-track);
-}
-
-.esd-player .es__range,
-.esd-player .es:hover .es__range,
-.esd-player .es__hit:focus-visible .es__range {
-  background: var(--esd-fill);
-}
-
-.esd-player .es__icon {
-  color: var(--esd-muted);
+.esd-player__seek .slider {
+  display: block;
+  width: 100%;
 }

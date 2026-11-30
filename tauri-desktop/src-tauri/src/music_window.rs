@@ -77,9 +77,6 @@ pub async fn music_show(app: AppHandle, visible: Option<bool>) -> Result<bool, S
         .get_window("main")
         .ok_or_else(|| "main window missing".to_string())?;
     let target = visible.unwrap_or(!VISIBLE.load(Ordering::Relaxed));
-    if target {
-        crate::cinema::hide(&app);
-    }
     if let Some(player) = app.get_webview(LABEL) {
         set_visible(&app, &player, target)?;
         return Ok(target);
@@ -118,7 +115,6 @@ pub fn music_set_theme(app: AppHandle, theme: serde_json::Value) -> Result<(), S
         let _ = std::fs::write(path, theme.to_string());
     }
     let _ = app.emit_to(crate::mini_player::LABEL, "music-theme", theme.clone());
-    let _ = app.emit_to(crate::cinema::LABEL, "music-theme", theme.clone());
     let _ = app.emit_to(LABEL, "music-theme", theme);
     Ok(())
 }
@@ -144,7 +140,6 @@ pub fn music_set_wallpaper(app: AppHandle, request: tauri::ipc::Request<'_>) -> 
         std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     }
     let _ = app.emit_to(LABEL, "music-wallpaper", ());
-    let _ = app.emit_to(crate::cinema::LABEL, "music-wallpaper", ());
     Ok(())
 }
 

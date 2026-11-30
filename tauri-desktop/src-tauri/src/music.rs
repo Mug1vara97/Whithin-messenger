@@ -437,19 +437,96 @@ impl MusicService {
         let query = self.rp()?.query();
         let charts = query.music_charts(Some(Country::Ru)).await;
         let albums = query.music_new_albums().await;
-        if let (Err(e), Err(_)) = (&charts, &albums) {
-            return Err(format!("network:{e}"));
-        }
         let mut feed = HomeFeed { top_tracks: vec![], trending: vec![], artists: vec![], new_albums: vec![] };
-        if let Ok(charts) = charts {
+        if let Ok(charts) = &charts {
             feed.top_tracks = charts.top_tracks.iter().filter_map(to_track).collect();
             feed.trending = charts.trending_tracks.iter().filter_map(to_track).collect();
             feed.artists = charts.artists.iter().map(to_artist).collect();
         }
-        if let Ok(albums) = albums {
+        if let Ok(albums) = &albums {
             feed.new_albums = albums.iter().map(to_album).collect();
         }
+        // YouTube Music no longer puts songs on the charts page. They sit in playlist cards
+        // ("Россия — 20 трендовых клипов"), which the old charts parser skips.
+        if feed.top_tracks.is_empty() {
+            match self.chart_playlist_tracks().await {
+                Ok(tracks) if !tracks.is_empty() => feed.top_tracks = tracks,
+                Ok(_) => {}
+                Err(e) => eprintln!("[music] chart playlists: {e}"),
+            }
+        }
+        if feed.top_tracks.is_empty() && feed.trending.is_empty() && feed.artists.is_empty() && feed.new_albums.is_empty() {
+            if let Err(e) = &charts {
+                return Err(format!("network:{e}"));
+            }
+            return Err("unavailable:charts empty".to_string());
+        }
         Ok(feed)
+    }
+
+    /// Tracks of the first chart playlist card on the YouTube Music charts page.
+    async fn chart_playlist_tracks(&self) -> Result<Vec<MusicTrack>, String> {
+        let page = self
+            .innertube(
+                "browse",
+                serde_json::json!({
+                    "context": { "client": { "clientName": "WEB_REMIX", "hl": "ru", "gl": "RU" } },
+                    "browseId": "FEmusic_charts",
+                    "params": "sgYPRkVtdXNpY19leHBsb3Jl",
+                }),
+            )
+            .await?;
+        let mut playlist_ids = Vec::new();
+        collect_chart_playlists(&page, &mut playlist_ids);
+        let Some(playlist_id) = playlist_ids.into_iter().next() else {
+            return Ok(Vec::new());
+        };
+        let playlist = self
+            .innertube(
+                "browse",
+                serde_json::json!({
+                    "context": { "client": { "clientName": "WEB_REMIX", "hl": "ru", "gl": "RU" } },
+                    "browseId": playlist_id,
+                }),
+            )
+            .await?;
+        let mut tracks = Vec::new();
+        collect_playlist_rows(&playlist, &mut tracks);
+        Ok(tracks)
+    }
+
+    async fn innertube(&self, endpoint: &str, mut body: serde_json::Value) -> Result<serde_json::Value, String> {
+        let version = self.music_client_version().await;
+        if let Some(client) = body.pointer_mut("/context/client") {
+            client["clientVersion"] = serde_json::Value::String(version.clone());
+        }
+        let response = self
+            .http
+            .post(format!("https://music.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false"))
+            .header("Content-Type", "application/json")
+            .header("Origin", "https://music.youtube.com")
+            .header("Referer", "https://music.youtube.com/")
+            .header("X-YouTube-Client-Name", "67")
+            .header("X-YouTube-Client-Version", &version)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("network:{e}"))?;
+        if !response.status().is_success() {
+            return Err(format!("network:{}", response.status()));
+        }
+        response.json().await.map_err(|e| format!("network:{e}"))
+    }
+
+    async fn music_client_version(&self) -> String {
+        const FALLBACK: &str = "1.20261124.13.00";
+        let Ok(response) = self.http.get("https://music.youtube.com/sw.js").send().await else {
+            return FALLBACK.to_string();
+        };
+        let Ok(text) = response.text().await else {
+            return FALLBACK.to_string();
+        };
+        client_version_from_sw(&text).unwrap_or_else(|| FALLBACK.to_string())
     }
 
     fn youtube_ids_file(&self) -> Option<PathBuf> {
@@ -1114,6 +1191,118 @@ pub fn cover_url(track_id: &str) -> String {
     } else {
         format!("{SCHEME}://localhost/cover/{track_id}")
     }
+}
+
+fn client_version_from_sw(text: &str) -> Option<String> {
+    let rest = text.split("clientVersion").nth(1)?;
+    let start = rest.find(|c: char| c.is_ascii_digit())?;
+    let end = rest[start..]
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .map(|n| start + n)
+        .unwrap_or(rest.len());
+    let version = &rest[start..end];
+    (!version.is_empty()).then(|| version.to_string())
+}
+
+fn collect_chart_playlists(value: &serde_json::Value, out: &mut Vec<String>) {
+    if out.len() >= 2 {
+        return;
+    }
+    if let Some(id) = value.pointer("/musicTwoRowItemRenderer/navigationEndpoint/browseEndpoint/browseId").and_then(|v| v.as_str()) {
+        if id.starts_with("VL") && !out.iter().any(|known| known == id) {
+            out.push(id.to_string());
+        }
+    }
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_chart_playlists(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for child in map.values() {
+                collect_chart_playlists(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_playlist_rows(value: &serde_json::Value, out: &mut Vec<MusicTrack>) {
+    if let Some(row) = value.get("musicResponsiveListItemRenderer") {
+        if let Some(track) = playlist_row_to_track(row) {
+            if !out.iter().any(|known| known.video_id == track.video_id) {
+                out.push(track);
+            }
+        }
+    }
+    match value {
+        serde_json::Value::Array(items) => {
+            for item in items {
+                collect_playlist_rows(item, out);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for child in map.values() {
+                collect_playlist_rows(child, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn playlist_row_to_track(row: &serde_json::Value) -> Option<MusicTrack> {
+    let video_id = row.pointer("/playlistItemData/videoId")?.as_str()?.to_string();
+    if !is_video_id(&video_id) {
+        return None;
+    }
+    let columns = row.get("flexColumns")?.as_array()?;
+    let title = column_text(columns.first()?)?;
+    let artist = columns.get(1).and_then(column_text).unwrap_or_default();
+    let duration_seconds = row
+        .get("fixedColumns")
+        .and_then(|cols| cols.as_array())
+        .and_then(|cols| cols.first())
+        .and_then(column_text)
+        .and_then(|text| parse_clock(&text))
+        .unwrap_or(0);
+    let thumbnail_url = row
+        .pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+        .and_then(|thumbs| thumbs.as_array())
+        .and_then(|thumbs| thumbs.last())
+        .and_then(|thumb| thumb.get("url"))
+        .and_then(|url| url.as_str())
+        .map(str::to_string);
+    Some(MusicTrack {
+        video_id,
+        title,
+        artist_id: (!artist.is_empty()).then(|| format!("{}{artist}", apple::ARTIST_NAME_PREFIX)),
+        artist,
+        duration_seconds,
+        thumbnail_url,
+        source: None,
+    })
+}
+
+fn column_text(column: &serde_json::Value) -> Option<String> {
+    let runs = column
+        .pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs")
+        .or_else(|| column.pointer("/musicResponsiveListItemFixedColumnRenderer/text/runs"))?
+        .as_array()?;
+    let text: String = runs.iter().filter_map(|run| run.get("text")?.as_str()).collect();
+    (!text.is_empty()).then_some(text)
+}
+
+fn parse_clock(text: &str) -> Option<u32> {
+    let parts: Vec<&str> = text.split(':').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    let mut seconds = 0u32;
+    for part in parts {
+        seconds = seconds.checked_mul(60)?.checked_add(part.trim().parse().ok()?)?;
+    }
+    Some(seconds)
 }
 
 fn to_track(item: &TrackItem) -> Option<MusicTrack> {

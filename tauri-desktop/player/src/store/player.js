@@ -25,6 +25,10 @@ const shuffled = (items) => {
 let loadToken = 0;
 /** Token of the load the audio host currently holds (null: nothing loaded). */
 let loaded = null;
+let hostLoading = false;
+let pendingSeek = null;
+let seekId = 0;
+let hostPosition = 0;
 let failures = 0;
 let recoveries = 0;
 let mutedVolume = initialVolume || 0.8;
@@ -89,6 +93,9 @@ export const usePlayer = create((set, get) => ({
     const track = get().current();
     if (!track) return;
     const resuming = resumeAt !== null;
+    pendingSeek = null;
+    hostLoading = false;
+    hostPosition = resumeAt ?? 0;
     if (!retry) recoveries = 0;
     set({
       error: null,
@@ -124,6 +131,7 @@ export const usePlayer = create((set, get) => ({
   halt() {
     engine.stop();
     loaded = null;
+    pendingSeek = null;
     set({ playing: false, buffering: false });
     mediaKeys.setPlaying(false);
   },
@@ -216,19 +224,20 @@ export const usePlayer = create((set, get) => ({
   },
 
   seek(seconds) {
-    if (loaded === null) {
-      set({ position: seconds });
-      return;
-    }
-    engine.seek(seconds);
+    if (!Number.isFinite(seconds) || !get().current()) return;
+    const duration = get().duration;
+    seconds = Math.max(0, duration > 0 ? Math.min(seconds, duration) : seconds);
+    if (loaded !== null) pendingSeek = { id: ++seekId, position: seconds };
     set({ position: seconds });
+    if (pendingSeek && hostLoading) sendSeek(pendingSeek);
   },
 
   setVolume(value) {
+    if (!Number.isFinite(value)) return;
     const volume = Math.min(Math.max(value, 0), 1);
     localStorage.setItem(VOLUME_KEY, String(volume));
     set({ volume });
-    if (loaded !== null) engine.setVolume(volume);
+    if (loaded !== null && hostLoading) engine.setVolume(volume);
   },
 
   toggleMute() {
@@ -242,11 +251,20 @@ export const usePlayer = create((set, get) => ({
 
 const store = usePlayer;
 
+function sendSeek(request) {
+  engine.seek(request.position, request.id, loadToken).catch(() => {
+    if (pendingSeek !== request) return;
+    pendingSeek = null;
+    store.setState({ position: hostPosition });
+  });
+}
+
 engine.subscribe((event) => {
   const state = store.getState();
   if (event.event === 'host-exit') {
     if (loaded === null) return;
     loaded = null;
+    pendingSeek = null;
     if (state.playing && !state.recover()) state.halt();
     return;
   }
@@ -254,13 +272,22 @@ engine.subscribe((event) => {
 
   switch (event.event) {
     case 'loading':
+      hostLoading = true;
+      engine.setVolume(state.volume);
+      if (pendingSeek) sendSeek(pendingSeek);
       store.setState({ buffering: true });
       break;
     case 'ready':
       if (event.duration > 0) store.setState({ duration: event.duration });
       break;
     case 'time': {
-      const update = { position: event.position, buffering: event.buffering };
+      hostPosition = event.position;
+      const update = { buffering: event.buffering };
+      // A tick queued before the seek must not move the slider back.
+      if (!pendingSeek || event.seekId >= pendingSeek.id) {
+        pendingSeek = null;
+        update.position = event.position;
+      }
       if (event.duration > 0) update.duration = event.duration;
       if (event.playing && !event.buffering && event.position > 0.5) {
         failures = 0;
@@ -270,6 +297,7 @@ engine.subscribe((event) => {
     }
     case 'ended': {
       loaded = null;
+      pendingSeek = null;
       const expected = state.current()?.durationSeconds || state.duration || 0;
       if (expected && state.position < expected - EARLY_END_SECONDS && state.recover()) return;
       if (state.repeat === 'one') state.load();
@@ -278,6 +306,7 @@ engine.subscribe((event) => {
     }
     case 'error': {
       loaded = null;
+      pendingSeek = null;
       console.warn('[music] playback error', event.message);
       const message = String(event.message || '');
       const retryable = !message.startsWith('unavailable:') && !message.startsWith('decode:');

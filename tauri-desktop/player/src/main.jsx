@@ -3,7 +3,7 @@ import { App } from './App';
 import { initRemote } from './lib/remote';
 import { initSnow } from './lib/snow';
 import { initTheme } from './lib/theme';
-import './elastic-slider.css';
+import './components/slider.css';
 import './styles.css';
 
 initTheme();
