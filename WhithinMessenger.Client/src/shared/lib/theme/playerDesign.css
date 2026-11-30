@@ -551,20 +551,8 @@ html[data-frosted-glass='enabled'][data-interface-skin='player'] .main-layout > 
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
 }
 
-[data-interface-skin='player'] .profile-hero__bio-panel,
-[data-interface-skin='player'] .profile-wall__card,
-[data-interface-skin='player'] .profile-wall__composer,
-[data-interface-skin='player'] .profile-modal__info-row {
-  border-color: transparent;
-  background: var(--player-item-hover);
-}
-
-[data-interface-skin='player'] .profile-wall__composer:hover {
-  background: var(--player-item-active);
-}
-
-[data-interface-skin='player'] .profile-wall__post {
-  border-top-color: color-mix(in srgb, var(--text, #dcddde) 8%, transparent);
+[data-interface-skin='player'] .profile-modal {
+  --profile-line: color-mix(in srgb, var(--text, #dcddde) 12%, transparent);
 }
 
 /* ---------- Channel categories as player section titles ---------- */
@@ -1185,15 +1173,7 @@ html[data-frosted-glass='enabled'][data-interface-skin='player'] .server-setting
   box-shadow: none !important;
 }
 
-[data-interface-skin='player'] .profile-hero__chip::before,
-[data-interface-skin='player'] .profile-hero__chip::after,
-[data-interface-skin='player'] .profile-hero__bio-dock::before,
-[data-interface-skin='player'] .profile-hero__bio-dock::after {
-  content: none;
-}
-
-[data-interface-skin='player'] .user-avatar-presence-dot,
-[data-interface-skin='player'] .profile-modal__avatar-status {
+[data-interface-skin='player'] .user-avatar-presence-dot {
   border-color: #1a1b1e;
 }
 

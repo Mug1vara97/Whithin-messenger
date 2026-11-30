@@ -14,6 +14,7 @@ mod soundcloud;
 mod local_music;
 mod mini_player;
 mod updater;
+mod desktop_activity;
 mod yt_net;
 
 use std::path::PathBuf;
@@ -653,6 +654,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_activity::current_desktop_activity,
             audio_is_platform_supported,
             audio_check_permission,
             audio_request_permission,

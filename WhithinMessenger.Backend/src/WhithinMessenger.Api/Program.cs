@@ -96,6 +96,7 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddDistributedMemoryCache(); // Fallback when no Redis connection is configured.
 
 // Application-слой (NotificationService) работает с IHubContext<Hub>; отдаём ему единый AppHub.
 builder.Services.AddScoped<Microsoft.AspNetCore.SignalR.IHubContext<Microsoft.AspNetCore.SignalR.Hub>>(provider =>

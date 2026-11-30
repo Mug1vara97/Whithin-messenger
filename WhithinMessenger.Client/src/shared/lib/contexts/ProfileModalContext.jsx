@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ProfileModal, SettingsModal } from '../../ui/organisms';
 import { useAuthContext } from './AuthContext';
+import { useDesktopActivity } from '../hooks/useDesktopActivity';
 import { resolveUserDisplayName } from '../utils/userDisplayNameHelpers';
 import { SOUNDPAD_OPEN_MANAGER_EVENT } from '../soundpad/soundpadPanelEvents';
 import {
@@ -19,6 +20,7 @@ const dispatchProfileUpdated = (profile) => {
 export const ProfileModalProvider = ({ children }) => {
   const { user, updateUser } = useAuthContext();
   const currentUserId = user?.id || user?.userId || user?.Id;
+  const desktopActivity = useDesktopActivity(currentUserId);
   const currentUsername = user?.username || user?.Username || user?.userName;
 
   const [profileView, setProfileView] = useState({
@@ -146,6 +148,7 @@ export const ProfileModalProvider = ({ children }) => {
         initialStatus={profileView.initialStatus}
         initialDescription={profileView.initialDescription}
         isOwnProfile={isOwnProfile}
+        desktopActivity={desktopActivity}
         onOpenSettings={isOwnProfile ? handleOpenSettingsFromProfile : undefined}
         onProfileUpdated={handleProfileUpdated}
       />

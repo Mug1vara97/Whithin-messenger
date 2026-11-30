@@ -16,7 +16,10 @@ permissions:
 
 jobs:
   publish-updater:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'desktop-v')
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.release.tag_name, 'desktop-v') &&
+      !contains(github.event.release.assets.*.name, 'latest.json'))
     runs-on: windows-latest
     defaults:
       run:

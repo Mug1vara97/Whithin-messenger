@@ -587,6 +587,9 @@
     window.electronAPI = Object.assign(window.electronAPI || {}, {
       isElectron: true,
       isTauri: true,
+      ...(navigator.userAgent.includes('Windows') ? {
+        getDesktopActivity: () => invoke('current_desktop_activity'),
+      } : {}),
       titleBarInsetPx: 32,
       // Custom picker; getDisplayMedia is polyfilled from native capture (no system UI).
       chooseScreenSource: () => invoke('choose_screen_source'),
@@ -1331,6 +1334,7 @@ self.onmessage = (e) => {
     };
 
     ensureTitlebarDragRegion();
+    window.dispatchEvent(new Event('whithin-desktop-ready'));
     console.log('[whithin-tauri] bridge ready (custom getDisplayMedia: WGC → WebCodecs)');
   });
 })();

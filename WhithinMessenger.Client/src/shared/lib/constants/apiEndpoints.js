@@ -41,12 +41,14 @@ export const HUB_ENDPOINTS = {
   APP_HUB: '/hub',
 };
 
-export const BASE_URL = import.meta.env.VITE_API_BASE_URL || 
-  (import.meta.env.MODE === 'production' ? '' : 'http://localhost:5109');
+const usesDevProxy = import.meta.env.MODE === 'production-backend';
+
+export const BASE_URL = import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.PROD || usesDevProxy ? '' : 'http://localhost:5109');
 
 // Unified URL for media files (images, videos, audio)
-export const MEDIA_BASE_URL = import.meta.env.VITE_API_URL || 
-  (import.meta.env.MODE === 'production' ? 'https://whithin.ru' : 'http://localhost:5109');
+export const MEDIA_BASE_URL = import.meta.env.VITE_API_URL ||
+  (usesDevProxy ? '' : import.meta.env.PROD ? 'https://whithin.ru' : 'http://localhost:5109');
 
 // Voice server endpoints
 export const VOICE_SERVER_URL = import.meta.env.VITE_VOICE_SERVER_URL || 
