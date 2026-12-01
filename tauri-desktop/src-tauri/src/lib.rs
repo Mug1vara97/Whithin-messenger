@@ -734,6 +734,7 @@ pub fn run() {
             music_library::music_library_toggle,
             music_window::music_show,
             mini_player::mini_player_show,
+            mini_player::mini_player_set_expanded,
             mini_player::mini_player_open_full,
             music_window::music_set_theme,
             music_window::music_get_theme,

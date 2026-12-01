@@ -1,6 +1,6 @@
 [package]
 name = "whithin-tauri"
-version = "0.2.35"
+version = "0.2.36"
 description = "Whithin desktop (Tauri)"
 authors = ["Whithin"]
 edition = "2021"

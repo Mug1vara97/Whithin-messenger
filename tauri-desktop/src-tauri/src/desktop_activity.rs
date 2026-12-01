@@ -73,6 +73,37 @@ fn process_image(pid: u32) -> Option<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
+fn window_processes() -> std::collections::HashSet<u32> {
+    use std::collections::HashSet;
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
+        if IsWindowVisible(hwnd).as_bool() {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != 0 {
+                (&mut *(data.0 as *mut HashSet<u32>)).insert(pid);
+            }
+        }
+        BOOL(1)
+    }
+
+    let mut processes = HashSet::new();
+    // EnumWindows invokes the callback synchronously, so the set outlives every callback.
+    let _ = unsafe {
+        EnumWindows(
+            Some(collect),
+            LPARAM((&mut processes as *mut HashSet<u32>) as isize),
+        )
+    };
+    processes
+}
+
+#[cfg(windows)]
 fn detect_activity() -> Result<Option<DesktopActivity>, String> {
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -115,6 +146,7 @@ fn detect_activity() -> Result<Option<DesktopActivity>, String> {
             ..Default::default()
         };
         let mut next = Process32FirstW(snapshot, &mut entry).is_ok();
+        let game_window_pids = window_processes();
         let mut foreground = None;
         let mut background_games = last_game
             .as_ref()
@@ -155,6 +187,20 @@ fn detect_activity() -> Result<Option<DesktopActivity>, String> {
                     });
                 if foreground.is_some() {
                     break;
+                }
+            } else if entry.th32ProcessID != std::process::id()
+                && game_window_pids.contains(&entry.th32ProcessID)
+            {
+                // A minimized game can still own a visible window. Apps are only
+                // considered in the foreground, and multiple game windows may
+                // resolve to the same title.
+                if let Some(name) = process_image(entry.th32ProcessID)
+                    .as_deref()
+                    .and_then(installed_games::identify)
+                {
+                    if !background_games.contains(&name) {
+                        background_games.push(name);
+                    }
                 }
             }
             next = Process32NextW(snapshot, &mut entry).is_ok();

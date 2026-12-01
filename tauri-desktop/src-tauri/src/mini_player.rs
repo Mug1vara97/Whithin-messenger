@@ -4,12 +4,15 @@
 use std::sync::{Mutex, OnceLock};
 
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Emitter, EventTarget, Listener, Manager, WebviewWindowBuilder, Wry};
+use tauri::{
+    AppHandle, Emitter, EventTarget, Listener, LogicalSize, Manager, PhysicalPosition,
+    WebviewWindow, WebviewWindowBuilder, Wry,
+};
 
 pub const LABEL: &str = "mini-player";
-const WIDTH: f64 = 352.0;
-const HEIGHT: f64 = 172.0;
-const MARGIN: f64 = 16.0;
+const COMPACT: LogicalSize<f64> = LogicalSize::new(220.0, 40.0);
+const EXPANDED: LogicalSize<f64> = LogicalSize::new(364.0, 166.0);
+const TOP_MARGIN: f64 = 8.0;
 
 pub struct TrayMusicItems {
     pub toggle_play: MenuItem<Wry>,
@@ -28,27 +31,40 @@ pub fn remote(app: &AppHandle, action: &str) {
     );
 }
 
-fn create(app: &AppHandle) -> Result<tauri::WebviewWindow, String> {
-    let mut builder = WebviewWindowBuilder::new(app, LABEL, crate::asset_url("mini-player.html")?)
+fn layout(window: &WebviewWindow, size: LogicalSize<f64>) -> tauri::Result<()> {
+    if let Some((x, y, width, _)) = crate::desktop_shell::primary_work_area(window.app_handle()) {
+        let monitor = window.primary_monitor()?;
+        if let Some(monitor) = monitor {
+            let scale = monitor.scale_factor().max(0.5);
+            window.set_position(PhysicalPosition::new(
+                ((x + (width - size.width) / 2.0) * scale).round() as i32,
+                ((y + TOP_MARGIN) * scale).round() as i32,
+            ))?;
+            return window.set_size(size.to_physical::<u32>(scale));
+        }
+    }
+    window.set_size(size)
+}
+
+fn create(app: &AppHandle) -> Result<(), String> {
+    let window = WebviewWindowBuilder::new(app, LABEL, crate::asset_url("mini-player.html")?)
         .title("Whithin — мини-плеер")
-        .inner_size(WIDTH, HEIGHT)
-        .min_inner_size(WIDTH, HEIGHT)
+        .inner_size(COMPACT.width, COMPACT.height)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .shadow(true)
+        .transparent(true)
+        .shadow(false)
         .focused(false)
-        .background_color(
-            crate::music_window::theme_boot_color(app)
-                .unwrap_or(tauri::window::Color(0x1e, 0x1f, 0x22, 0xff)),
-        );
-    if let Some((x, y, w, h)) = crate::desktop_shell::primary_work_area(app) {
-        builder = builder.position(x + w - WIDTH - MARGIN, y + h - HEIGHT - MARGIN);
-    }
-    builder.build().map_err(|e| format!("Failed to open mini player: {e}"))
+        .visible(false)
+        .build()
+        .map_err(|e| format!("Failed to open mini player: {e}"))?;
+    layout(&window, COMPACT)
+        .and_then(|()| window.show())
+        .map_err(|e| e.to_string())
 }
 
 /// `visible: None` toggles. Returns the resulting visibility.
@@ -76,11 +92,21 @@ pub fn mini_player_show(app: AppHandle, visible: Option<bool>) -> Result<bool, S
     set_visible(&app, visible)
 }
 
+#[tauri::command]
+pub fn mini_player_set_expanded(window: WebviewWindow, expanded: bool) -> Result<(), String> {
+    if window.label() != LABEL {
+        return Err("Only the mini player can change its layout".into());
+    }
+    layout(&window, if expanded { EXPANDED } else { COMPACT }).map_err(|e| e.to_string())
+}
+
 /// Brings the main window back with the full player open.
 #[tauri::command]
 pub async fn mini_player_open_full(app: AppHandle) -> Result<(), String> {
     crate::desktop_parity::show_main_window(&app);
-    crate::music_window::music_show(app, Some(true)).await.map(|_| ())
+    crate::music_window::music_show(app, Some(true))
+        .await
+        .map(|_| ())
 }
 
 pub fn register_tray_items(items: TrayMusicItems) {
@@ -105,7 +131,11 @@ pub fn watch_now_playing(app: &AppHandle) {
         });
 
         if let Some(items) = TRAY_ITEMS.get() {
-            let _ = items.toggle_play.set_text(if playing { "Пауза" } else { "Слушать" });
+            let _ = items.toggle_play.set_text(if playing {
+                "Пауза"
+            } else {
+                "Слушать"
+            });
             let _ = items.toggle_play.set_enabled(track.is_some());
             let mut now_text = label.clone().unwrap_or_else(|| "Ничего не играет".into());
             if now_text.chars().count() > 48 {
@@ -118,7 +148,9 @@ pub fn watch_now_playing(app: &AppHandle) {
             Some(label) => format!("Whithin\n{} {label}", if playing { "▶" } else { "⏸" }),
             None => "Whithin".into(),
         };
-        let Ok(mut last) = LAST_TOOLTIP.lock() else { return };
+        let Ok(mut last) = LAST_TOOLTIP.lock() else {
+            return;
+        };
         if *last == tooltip {
             return;
         }
