@@ -1,5 +1,10 @@
-import React, { useState, useCallback, memo, useRef, useLayoutEffect } from 'react';
-import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
+import React, { useState, useCallback, memo, useRef, useLayoutEffect, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import { ContextMenu } from '../../../shared/ui/molecules/ContextMenu';
+import { useClampedMenuPosition } from '../../../shared/lib/hooks/useClampedMenuPosition';
+import { FolderPlus, FolderInput, FolderOutput, Pencil, FolderOpen, Trash2 } from 'lucide-react';
+import ServerRail from './ServerRail';
+import { buildRail, serializeRail } from './serverRailModel';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useServerContext } from '../../../shared/lib/contexts/useServerContext';
 import { useAuthContext } from '../../../shared/lib/contexts/AuthContext';
@@ -20,6 +25,13 @@ function getActiveRailKey(pathname) {
   return null;
 }
 
+function foldersChanged(current, next) {
+  const signature = (list) => (list || [])
+    .map((folder) => `${folder.id}|${folder.expanded ? 1 : 0}|${folder.name}|${(folder.serverIds || []).map(String).join(',')}`)
+    .join(';');
+  return signature(current) !== signature(next);
+}
+
 const ServerList = ({
   onServerSelected,
   onCreateServerClick,
@@ -33,18 +45,29 @@ const ServerList = ({
   const location = useLocation();
   const {
     servers,
+    serverFolders,
     isLoading,
     error,
-    reorderServers
+    reorderServers,
+    saveServerFolders,
   } = useServerContext();
 
   const listRootRef = useRef(null);
   const serverScrollRef = useRef(null);
-  const skipNextServerLinkClick = useRef(false);
   const [notchTop, setNotchTop] = useState(null);
   const [notchVisible, setNotchVisible] = useState(false);
-  const [isDragging, setIsDragging] = useState(false);
+  const [railMenu, setRailMenu] = useState(null);
+  const [folderNameDraft, setFolderNameDraft] = useState('');
+  const railMenuRef = useRef(null);
+  const railMenuPosition = useClampedMenuPosition(railMenu?.mode === 'name', {
+    x: railMenu?.x ?? 0,
+    y: railMenu?.y ?? 0,
+  }, railMenuRef);
   const activeRailKey = getActiveRailKey(location.pathname);
+  const railItems = useMemo(
+    () => buildRail(servers || [], serverFolders || []),
+    [servers, serverFolders],
+  );
   const showNotificationsInRail = !isElectronDesktop();
 
   const updateRailNotch = useCallback(() => {
@@ -92,7 +115,7 @@ const ServerList = ({
       window.removeEventListener('resize', onResize);
       ro?.disconnect();
     };
-  }, [updateRailNotch, servers, isLoading]);
+  }, [updateRailNotch, servers, serverFolders, isLoading]);
 
   React.useEffect(() => {
     console.log('ServerList: Servers updated:', servers);
@@ -124,40 +147,235 @@ const ServerList = ({
   }, []);
 
 
-  const onDragStart = () => {
-    setIsDragging(true);
+  const closeRailMenu = useCallback(() => {
+    setRailMenu(null);
+    setFolderNameDraft('');
+  }, []);
+
+  useEffect(() => {
+    if (railMenu?.mode !== 'name') return undefined;
+    const onPointerDown = (event) => {
+      if (railMenuRef.current?.contains(event.target)) return;
+      closeRailMenu();
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') closeRailMenu();
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [railMenu, closeRailMenu]);
+
+  const commitRail = useCallback(async (order, folders) => {
+    const memberIds = new Set((servers || []).map((server) => String(server.serverId)));
+    const cleaned = (folders || [])
+      .map((folder) => ({
+        ...folder,
+        name: String(folder.name || '').trim().slice(0, 32),
+        expanded: folder.expanded !== false,
+        serverIds: (folder.serverIds || []).filter((serverId, index, list) => (
+          memberIds.has(String(serverId))
+          && list.findIndex((candidate) => String(candidate) === String(serverId)) === index
+        )),
+      }))
+      .filter((folder) => folder.name && folder.serverIds.length);
+
+    const folderSave = foldersChanged(serverFolders, cleaned)
+      ? saveServerFolders(cleaned)
+      : Promise.resolve();
+    const currentOrder = (servers || []).map((server) => String(server.serverId));
+    const nextOrder = order.map((serverId) => String(serverId));
+    const orderSave = currentOrder.join('|') !== nextOrder.join('|')
+      ? reorderServers(order)
+      : Promise.resolve();
+    await Promise.all([folderSave, orderSave]);
+  }, [servers, serverFolders, saveServerFolders, reorderServers]);
+
+  const persistFolders = useCallback(async (nextFolders) => {
+    const { order } = serializeRail(buildRail(servers, nextFolders));
+    await commitRail(order, nextFolders);
+  }, [servers, commitRail]);
+
+  const openServerMenu = (event, server) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setFolderNameDraft('');
+    setRailMenu({
+      x: event.clientX,
+      y: event.clientY,
+      kind: 'server',
+      server,
+      mode: 'actions',
+    });
   };
 
-  const onDragEnd = useCallback(async (result) => {
-    setIsDragging(false);
+  const openFolderMenu = (event, folder) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setFolderNameDraft(folder.name || '');
+    setRailMenu({
+      x: event.clientX,
+      y: event.clientY,
+      kind: 'folder',
+      folder,
+      mode: 'actions',
+    });
+  };
 
-    if (!result.destination || !result.source) return;
+  const toggleFolder = (folder) => {
+    void saveServerFolders((serverFolders || []).map((item) => (
+      String(item.id) === String(folder.id)
+        ? { ...item, expanded: !item.expanded }
+        : item
+    )));
+  };
 
-    const { source, destination } = result;
+  const removeServerFromFolders = (serverId) => (serverFolders || []).map((folder) => ({
+    ...folder,
+    serverIds: folder.serverIds.filter((id) => String(id) !== String(serverId)),
+  }));
 
-    if (source.index === destination.index) return;
+  const addServerToFolder = (server, folder) => {
+    const without = removeServerFromFolders(server.serverId);
+    void persistFolders(without.map((item) => (
+      String(item.id) === String(folder.id)
+        ? { ...item, serverIds: [...item.serverIds, server.serverId] }
+        : item
+    )));
+    closeRailMenu();
+  };
 
-    if (result.reason === 'DROP') {
-      skipNextServerLinkClick.current = true;
-      window.setTimeout(() => {
-        skipNextServerLinkClick.current = false;
-      }, 250);
+  const createFolderForServer = (server, name) => {
+    const folderName = String(name || '').trim().slice(0, 32);
+    if (!folderName) return;
+    const without = removeServerFromFolders(server.serverId);
+    void persistFolders([
+      ...without,
+      {
+        id: crypto.randomUUID(),
+        name: folderName,
+        expanded: true,
+        serverIds: [server.serverId],
+      },
+    ]);
+    closeRailMenu();
+  };
+
+  const renameFolder = (folder, name) => {
+    const folderName = String(name || '').trim().slice(0, 32);
+    if (!folderName) return;
+    void persistFolders((serverFolders || []).map((item) => (
+      String(item.id) === String(folder.id) ? { ...item, name: folderName } : item
+    )));
+    closeRailMenu();
+  };
+
+  const deleteFolder = (folder) => {
+    void persistFolders((serverFolders || []).filter((item) => String(item.id) !== String(folder.id)));
+    closeRailMenu();
+  };
+
+  const getRailMenuItems = () => {
+    const openNameForm = (name) => {
+      setFolderNameDraft(name);
+      setRailMenu({ ...railMenu, mode: 'name' });
+    };
+    if (railMenu.kind === 'folder') {
+      const { folder } = railMenu;
+      return [
+        { text: 'Переименовать', icon: <Pencil />, keepOpen: true, onClick: () => openNameForm(folder.name) },
+        { text: folder.expanded ? 'Свернуть' : 'Развернуть', icon: <FolderOpen />, onClick: () => toggleFolder(folder) },
+        { separator: true },
+        { text: 'Удалить папку', icon: <Trash2 />, danger: true, onClick: () => deleteFolder(folder) },
+      ];
     }
 
-    try {
-      const items = Array.from(servers);
-      const [reorderedItem] = items.splice(source.index, 1);
-      items.splice(destination.index, 0, reorderedItem);
+    const { server } = railMenu;
+    const containsServer = (folder) => folder.serverIds.some((id) => String(id) === String(server.serverId));
+    const destinations = (serverFolders || []).filter((folder) => !containsServer(folder));
+    const items = [
+      { text: 'Создать папку', icon: <FolderPlus />, keepOpen: true, onClick: () => openNameForm('Папка') },
+    ];
+    if (destinations.length) items.push({
+      text: 'Переместить в папку',
+      icon: <FolderInput />,
+      submenuItems: destinations.map((folder) => ({
+        text: folder.name,
+        onClick: () => addServerToFolder(server, folder),
+      })),
+    });
+    if ((serverFolders || []).some(containsServer)) items.push({
+      text: 'Убрать из папки',
+      icon: <FolderOutput />,
+      onClick: () => void persistFolders(removeServerFromFolders(server.serverId)),
+    });
+    return items;
+  };
 
-      const serverIds = items.map((item) => item.serverId);
-      await reorderServers(serverIds);
-    } catch (error) {
-      console.error('Error reordering servers:', error);
-    }
-  }, [servers, reorderServers]);
+  const renderServerButton = (server) => {
+    const serverId = String(server.serverId);
+    const serverUnreadCount = unreadCountByServer[serverId] || 0;
+    const isServerActive = activeRailKey === serverId;
+    return (
+      <NavLink
+        to={`/server/${server.serverId}`}
+        className={({ isActive }) =>
+          [
+            styles['server-button'],
+            styles['rail-tab-button'],
+            isActive ? styles['rail-tab-active'] : ''
+          ]
+            .filter(Boolean)
+            .join(' ')
+        }
+        draggable={false}
+        title={server.name}
+        onDragStart={(e) => e.preventDefault()}
+        onContextMenu={(event) => openServerMenu(event, server)}
+        onClick={(e) => {
+          onServerSelected && onServerSelected(server);
+        }}
+      >
+        {server.avatar ? (
+          <img
+            src={`${BASE_URL}${server.avatar}`}
+            alt={server.name}
+            style={{
+              width: 'inherit',
+              height: 'inherit',
+              borderRadius: 'inherit',
+              objectFit: 'cover'
+            }}
+            draggable={false}
+            onDragStart={(e) => e.preventDefault()}
+            onError={(e) => {
+              e.target.style.display = 'none';
+              const parent = e.target.parentElement;
+              if (parent && !parent.querySelector('.server-fallback')) {
+                const fallback = document.createElement('span');
+                fallback.className = 'server-fallback';
+                fallback.textContent = server.name?.charAt(0)?.toUpperCase() || '?';
+                parent.appendChild(fallback);
+              }
+            }}
+          />
+        ) : (
+          <span>{server.name?.charAt(0)?.toUpperCase() || '?'}</span>
+        )}
+        {serverUnreadCount > 0 && !isServerActive && (
+          <span className={styles['server-unread-badge']} aria-label={`${serverUnreadCount} непрочитанных уведомлений`}>
+            {serverUnreadCount > 99 ? '99+' : serverUnreadCount}
+          </span>
+        )}
+      </NavLink>
+    );
+  };
 
   const renderServersScroll = () => {
-    if (isLoading) {
+    if (isLoading && (!servers || servers.length === 0)) {
       return (
         <div className={styles['server-list-servers-loading']} aria-busy="true">
           Загрузка…
@@ -174,100 +392,8 @@ const ServerList = ({
     }
 
     return (
-      <Droppable droppableId="servers" direction="vertical">
-        {(provided) => (
-          <div
-            {...provided.droppableProps}
-            ref={provided.innerRef}
-            className={styles['server-list-droppable']}
-          >
-            {servers.map((server, index) => {
-            const serverId = String(server.serverId);
-            const serverUnreadCount = unreadCountByServer[serverId] || 0;
-            const isServerActive = activeRailKey === serverId;
-
-            return (
-            <Draggable
-              key={server.serverId.toString()}
-              draggableId={server.serverId.toString()}
-              index={index}
-              isDragDisabled={!server.serverId}
-            >
-              {(provided, snapshot) => (
-                <div
-                  ref={provided.innerRef}
-                  {...provided.draggableProps}
-                  {...provided.dragHandleProps}
-                  data-rail-slot={String(server.serverId)}
-                  className={`${styles['server-item']} ${snapshot.isDragging ? styles.dragging : ''}`}
-                  style={{
-                    ...provided.draggableProps.style,
-                    cursor: isDragging ? 'grabbing' : 'grab'
-                  }}
-                >
-                  <NavLink
-                    to={`/server/${server.serverId}`}
-                    className={({ isActive }) =>
-                      [
-                        styles['server-button'],
-                        styles['rail-tab-button'],
-                        isActive ? styles['rail-tab-active'] : ''
-                      ]
-                        .filter(Boolean)
-                        .join(' ')
-                    }
-                    draggable={false}
-                    onDragStart={(e) => e.preventDefault()}
-                    onClick={(e) => {
-                      if (skipNextServerLinkClick.current) {
-                        e.preventDefault();
-                        skipNextServerLinkClick.current = false;
-                        return;
-                      }
-                      onServerSelected && onServerSelected(server);
-                    }}
-                  >
-                    {server.avatar ? (
-                      <img
-                        src={`${BASE_URL}${server.avatar}`}
-                        alt={server.name}
-                        style={{
-                          width: 'inherit',
-                          height: 'inherit',
-                          borderRadius: 'inherit',
-                          objectFit: 'cover'
-                        }}
-                        draggable={false}
-                        onDragStart={(e) => e.preventDefault()}
-                        onError={(e) => {
-                          e.target.style.display = 'none';
-                          const parent = e.target.parentElement;
-                          if (parent && !parent.querySelector('.server-fallback')) {
-                            const fallback = document.createElement('span');
-                            fallback.className = 'server-fallback';
-                            fallback.textContent = server.name?.charAt(0)?.toUpperCase() || '?';
-                            parent.appendChild(fallback);
-                          }
-                        }}
-                      />
-                    ) : (
-                      <span>{server.name?.charAt(0)?.toUpperCase() || '?'}</span>
-                    )}
-                    {serverUnreadCount > 0 && !isServerActive && (
-                      <span className={styles['server-unread-badge']} aria-label={`${serverUnreadCount} непрочитанных уведомлений`}>
-                        {serverUnreadCount > 99 ? '99+' : serverUnreadCount}
-                      </span>
-                    )}
-                  </NavLink>
-                </div>
-              )}
-            </Draggable>
-            );
-            })}
-            {provided.placeholder}
-          </div>
-        )}
-      </Droppable>
+      <ServerRail rail={railItems} commit={commitRail} renderServer={renderServerButton}
+        toggle={toggleFolder} openMenu={openFolderMenu} activeKey={activeRailKey} unread={unreadCountByServer} />
     );
   };
 
@@ -278,7 +404,6 @@ const ServerList = ({
         style={notchTop != null ? { transform: `translate3d(0, ${notchTop}px, 0)` } : undefined}
         aria-hidden
       />
-      <DragDropContext onDragStart={onDragStart} onDragEnd={onDragEnd}>
         <div className={styles['server-list-stack']}>
           <ul className={styles['server-list-ul']}>
             <li className={styles['server-item']} data-rail-slot="@me">
@@ -304,7 +429,7 @@ const ServerList = ({
           </ul>
 
           <div
-            ref={serverScrollRef}
+            ref={serverScrollRef} data-rail-viewport
             className={styles['server-list-servers-scroll']}
             onWheel={handleServerListWheel}
           >
@@ -386,7 +511,37 @@ const ServerList = ({
             </li>
           </ul>
         </div>
-      </DragDropContext>
+      {railMenu?.mode === 'actions' && (
+        <ContextMenu
+          isOpen
+          position={{ x: railMenu.x, y: railMenu.y }}
+          onClose={closeRailMenu}
+          items={getRailMenuItems()}
+        />
+      )}
+      {railMenu?.mode === 'name' && createPortal(
+        <form
+          ref={railMenuRef}
+          className={`whithin-menu ${styles['server-rail-menu']}`}
+          style={{ top: railMenuPosition.y, left: railMenuPosition.x }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (railMenu.kind === 'server') createFolderForServer(railMenu.server, folderNameDraft);
+            else renameFolder(railMenu.folder, folderNameDraft);
+          }}
+        >
+          <input
+            className={styles['server-rail-menu-input']}
+            value={folderNameDraft}
+            maxLength={32}
+            autoFocus
+            aria-label="Название папки"
+            placeholder="Название папки"
+            onChange={(event) => setFolderNameDraft(event.target.value)}
+          />
+        </form>,
+        document.body,
+      )}
 
     </div>
   );

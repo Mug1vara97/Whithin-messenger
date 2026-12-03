@@ -1,4 +1,72 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
+
+function normalizeServerFolders(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seenServers = new Set();
+  const folders = [];
+
+  raw.forEach((folder) => {
+    const id = folder?.id ?? folder?.Id;
+    const name = String(folder?.name ?? folder?.Name ?? '').trim().slice(0, 32);
+    if (!id || !name) return;
+
+    const serverIds = [];
+    (folder.serverIds ?? folder.ServerIds ?? []).forEach((serverId) => {
+      if (serverId == null) return;
+      const key = String(serverId);
+      if (seenServers.has(key)) return;
+      seenServers.add(key);
+      serverIds.push(serverId);
+    });
+    if (!serverIds.length) return;
+
+    folders.push({
+      id,
+      name,
+      expanded: Boolean(folder.expanded ?? folder.Expanded ?? true),
+      serverIds,
+    });
+  });
+
+  return folders;
+}
+
+function sameServers(prev, next) {
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+  for (let index = 0; index < prev.length; index += 1) {
+    const left = prev[index];
+    const right = next[index];
+    if (String(left?.serverId) !== String(right?.serverId)) return false;
+    if ((left?.name || '') !== (right?.name || '')) return false;
+    if ((left?.avatar || '') !== (right?.avatar || '')) return false;
+  }
+  return true;
+}
+
+function sameFolders(prev, next) {
+  if (!Array.isArray(prev) || !Array.isArray(next) || prev.length !== next.length) return false;
+  for (let index = 0; index < prev.length; index += 1) {
+    const left = prev[index];
+    const right = next[index];
+    if (String(left.id) !== String(right.id)) return false;
+    if (left.name !== right.name || Boolean(left.expanded) !== Boolean(right.expanded)) return false;
+    if (left.serverIds.length !== right.serverIds.length) return false;
+    for (let serverIndex = 0; serverIndex < left.serverIds.length; serverIndex += 1) {
+      if (String(left.serverIds[serverIndex]) !== String(right.serverIds[serverIndex])) return false;
+    }
+  }
+  return true;
+}
+
+function dropServerFromFolders(folders, serverId) {
+  const key = String(serverId);
+  return folders
+    .map((folder) => ({
+      ...folder,
+      serverIds: folder.serverIds.filter((id) => String(id) !== key),
+    }))
+    .filter((folder) => folder.serverIds.length > 0);
+}
 import { HubConnectionState } from '@microsoft/signalr';
 import { hasStartupBootCompleted } from '../startup/startupBoot';
 import { ServerContext } from './ServerContext';
@@ -13,6 +81,7 @@ export const ServerProvider = ({ children }) => {
   const subscribeClosed = connectionContext?.onClose;
 
   const [servers, setServers] = useState([]);
+  const [serverFolders, setServerFolders] = useState([]);
   const [publicServers, setPublicServers] = useState([]);
   const [initialServersLoaded, setInitialServersLoaded] = useState(() => hasStartupBootCompleted());
   const [serversListReady, setServersListReady] = useState(false);
@@ -24,29 +93,50 @@ export const ServerProvider = ({ children }) => {
   const connectionRef = useRef(null);
   const isConnectingRef = useRef(false);
   const attachedUserIdRef = useRef(null);
+  const suppressListRefreshRef = useRef(0);
+  const serversCountRef = useRef(0);
   /** Освобождение хендлеров/подписок/группы текущего attach. */
   const detachRef = useRef(null);
 
-  const fetchServers = useCallback(async () => {
+  const fetchServerFolders = useCallback(async () => {
     const conn = connectionRef.current;
     if (!conn || conn.state !== HubConnectionState.Connected) {
       return;
     }
 
     try {
-      setIsLoading(true);
+      const foldersData = await conn.invoke('GetServerFolders');
+      const nextFolders = normalizeServerFolders(foldersData);
+      setServerFolders((prev) => (sameFolders(prev, nextFolders) ? prev : nextFolders));
+    } catch (err) {
+      console.error('ServerContext: Error fetching server folders:', err);
+    }
+  }, []);
+
+  const fetchServers = useCallback(async (options = {}) => {
+    const conn = connectionRef.current;
+    if (!conn || conn.state !== HubConnectionState.Connected) {
+      return;
+    }
+
+    const silent = options.silent === true;
+    try {
+      if (!silent && serversCountRef.current === 0) setIsLoading(true);
       setError(null);
       const serversData = await conn.invoke('GetUserServers');
-      setServers(Array.isArray(serversData) ? serversData : []);
+      const nextServers = Array.isArray(serversData) ? serversData : [];
+      serversCountRef.current = nextServers.length;
+      setServers((prev) => (sameServers(prev, nextServers) ? prev : nextServers));
+      await fetchServerFolders();
     } catch (err) {
       console.error('ServerContext: Error fetching servers via SignalR:', err);
       setError(err.message);
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
       setInitialServersLoaded(true);
       setServersListReady(true);
     }
-  }, []);
+  }, [fetchServerFolders]);
 
   const detach = useCallback(() => {
     if (detachRef.current) {
@@ -100,14 +190,17 @@ export const ServerProvider = ({ children }) => {
 
       const handleServerLeft = (serverId) => {
         setServers((prev) => prev.filter((server) => server.serverId !== serverId));
+        setServerFolders((prev) => dropServerFromFolders(prev, serverId));
       };
 
       const handleServerDeleted = (serverId) => {
         setServers((prev) => prev.filter((server) => server.serverId !== serverId));
+        setServerFolders((prev) => dropServerFromFolders(prev, serverId));
       };
 
       const handleServerListUpdated = () => {
-        void fetchServers();
+        if (suppressListRefreshRef.current > 0) return;
+        void fetchServers({ silent: true });
       };
 
       const handlers = [
@@ -238,20 +331,52 @@ export const ServerProvider = ({ children }) => {
     }
   }, []);
 
+  const suppressNextListRefresh = () => {
+    suppressListRefreshRef.current += 1;
+    window.setTimeout(() => {
+      suppressListRefreshRef.current = Math.max(0, suppressListRefreshRef.current - 1);
+    }, 800);
+  };
+
+  const saveServerFolders = useCallback(async (folders) => {
+    const normalized = normalizeServerFolders(folders);
+    suppressNextListRefresh();
+    setServerFolders(normalized);
+
+    const conn = connectionRef.current;
+    if (!conn || conn.state !== HubConnectionState.Connected) return;
+
+    try {
+      await conn.invoke(
+        'SaveServerFolders',
+        normalized.map((folder) => ({
+          id: folder.id,
+          name: folder.name,
+          expanded: folder.expanded,
+          serverIds: folder.serverIds,
+        })),
+      );
+    } catch (err) {
+      console.error('ServerContext: Error saving server folders:', err);
+      await fetchServerFolders();
+    }
+  }, [fetchServerFolders]);
+
   const reorderServers = useCallback(async (serverIds) => {
     if (!Array.isArray(serverIds) || serverIds.length === 0) return;
 
-    // Optimistic reorder для моментального UX.
+    suppressNextListRefresh();
     setServers((prev) => {
-      const byId = new Map(prev.map((server) => [server.serverId, server]));
+      const byId = new Map(prev.map((server) => [String(server.serverId), server]));
       const reordered = serverIds
-        .map((id) => byId.get(id))
+        .map((id) => byId.get(String(id)))
         .filter(Boolean);
 
-      // Добавляем хвостом серверы, которых нет в serverIds (защита от рассинхрона).
-      const reorderedSet = new Set(serverIds);
-      const untouched = prev.filter((server) => !reorderedSet.has(server.serverId));
-      return [...reordered, ...untouched];
+      const reorderedSet = new Set(serverIds.map((id) => String(id)));
+      const untouched = prev.filter((server) => !reorderedSet.has(String(server.serverId)));
+      const next = [...reordered, ...untouched];
+      serversCountRef.current = next.length;
+      return sameServers(prev, next) ? prev : next;
     });
 
     if (!connectionRef.current) return;
@@ -320,6 +445,7 @@ export const ServerProvider = ({ children }) => {
 
   const value = {
     servers,
+    serverFolders,
     publicServers,
     initialServersLoaded,
     serversListReady,
@@ -334,6 +460,7 @@ export const ServerProvider = ({ children }) => {
     deleteServer,
     leaveServer,
     reorderServers,
+    saveServerFolders,
     fetchPublicServers,
     joinPublicServer,
     isUserMember
