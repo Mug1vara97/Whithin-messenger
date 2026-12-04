@@ -48,6 +48,7 @@ import {
   getServerPermissions,
   isServerOwner as checkIsServerOwner,
 } from '../../../entities/role/lib/serverPermissions';
+import { voiceCallApi } from '../../../entities/voice-call/api/voiceCallApi';
 import { useCallStore } from '../../../shared/lib/stores/callStore';
 // import { VoiceChannelSelector } from '../../../shared/ui/molecules';
 import './HomePage.css';
@@ -152,7 +153,7 @@ const HomePage = () => {
     console.log('HomePage: handleJoinVoiceChannel called with:', callData);
 
     const withRinging = Boolean(callData.withRinging);
-    setActiveChatCall({
+    const call = {
       chatId: callData.chatId,
       chatName: callData.roomName,
       userId: callData.userId,
@@ -160,7 +161,9 @@ const HomePage = () => {
       withRinging,
       isAnswered: !withRinging,
       callAnsweredAt: withRinging ? null : Date.now(),
-    });
+    };
+    activeChatCallRef.current = call;
+    setActiveChatCall(call);
     
     console.log('HomePage: Voice call started in chat:', callData.roomName);
   }, []);
@@ -172,15 +175,39 @@ const HomePage = () => {
     outgoingRingtoneAudioRef.current = null;
   }, []);
 
-  const forceEndOutgoingRingingCall = useCallback(async () => {
+  const markOutgoingCallAnswered = useCallback((chatId) => {
+    const call = activeChatCallRef.current;
+    if (!call || String(call.chatId) !== String(chatId) || call.isAnswered) return;
+    const answered = { ...call, isAnswered: true, callAnsweredAt: Date.now() };
+    activeChatCallRef.current = answered;
+    setActiveChatCall(answered);
     stopOutgoingCallRingtone();
+  }, [stopOutgoingCallRingtone]);
+
+  const forceEndOutgoingRingingCall = useCallback(async (chatId, reportMissed = false) => {
+    const call = activeChatCallRef.current;
+    const voice = useCallStore.getState();
+    if (!chatId || String(call?.chatId) !== String(chatId) || !call.withRinging ||
+        call.isAnswered || String(voice.currentRoomId) !== String(chatId)) return;
+    if (String(voiceCallApi.roomId) === String(chatId) && voiceCallApi.room?.remoteParticipants.size) {
+      markOutgoingCallAnswered(chatId);
+      return;
+    }
+
+    stopOutgoingCallRingtone();
+    activeChatCallRef.current = null;
+    setActiveChatCall(null);
+    if (reportMissed) {
+      groupChatConnectionRef.current?.invoke('ReportMissedCall', chatId).catch((error) => {
+        console.warn('HomePage: outgoing ReportMissedCall failed:', error);
+      });
+    }
     try {
-      await useCallStore.getState().endCall();
+      await voice.endCall();
     } catch (error) {
       console.warn('HomePage: forceEndOutgoingRingingCall failed:', error);
     }
-    setActiveChatCall(null);
-  }, [stopOutgoingCallRingtone]);
+  }, [markOutgoingCallAnswered, stopOutgoingCallRingtone]);
 
   const handleEndChatCall = useCallback(async () => {
     console.log('HomePage: Ending chat call');
@@ -387,7 +414,7 @@ const HomePage = () => {
           const callerId = payload?.callerId ?? payload?.CallerId;
           const chatIdValue = payload?.chatId ?? payload?.ChatId;
           if (String(callerId) === String(user.id)) {
-            forceEndOutgoingRingingCall();
+            forceEndOutgoingRingingCall(chatIdValue);
           }
           if (chatIdValue && incomingCallRef.current?.chatId === String(chatIdValue)) {
             setIncomingCall(null);
@@ -398,7 +425,7 @@ const HomePage = () => {
           const callerId = payload?.callerId ?? payload?.CallerId;
           const chatIdValue = payload?.chatId ?? payload?.ChatId;
           if (String(callerId) === String(user.id)) {
-            forceEndOutgoingRingingCall();
+            forceEndOutgoingRingingCall(chatIdValue);
           }
           if (chatIdValue && incomingCallRef.current?.chatId === String(chatIdValue)) {
             setIncomingCall(null);
@@ -411,15 +438,7 @@ const HomePage = () => {
           if (!chatIdValue) return;
 
           const chatIdStr = String(chatIdValue);
-          stopOutgoingCallRingtone();
-          setActiveChatCall((prev) => {
-            if (!prev || String(prev.chatId) !== chatIdStr) return prev;
-            return {
-              ...prev,
-              isAnswered: true,
-              callAnsweredAt: Date.now(),
-            };
-          });
+          markOutgoingCallAnswered(chatIdStr);
 
           if (!calleeId || String(calleeId) !== String(user.id)) return;
 
@@ -486,7 +505,7 @@ const HomePage = () => {
         }
       }
     };
-  }, [getConnection, user?.id, user?.username, navigate, handleJoinVoiceChannel, forceEndOutgoingRingingCall, stopOutgoingCallRingtone]);
+  }, [getConnection, user?.id, user?.username, navigate, handleJoinVoiceChannel, forceEndOutgoingRingingCall, markOutgoingCallAnswered]);
 
   useEffect(() => {
     if (!groupChatConnection || groupChatConnection.state !== 'Connected' || !Array.isArray(chats) || !acquireGroup) return;
@@ -580,19 +599,21 @@ const HomePage = () => {
       console.warn('HomePage: failed to play outgoing call ringtone:', error);
     });
 
-    const outgoingTimeoutId = setTimeout(() => {
-      const call = activeChatCallRef.current;
-      if (call?.chatId) {
-        groupChatConnectionRef.current
-          ?.invoke('ReportMissedCall', call.chatId)
-          .catch((error) => {
-            console.warn('HomePage: outgoing ReportMissedCall failed:', error);
-          });
+    const chatId = activeChatCall.chatId;
+    const detectAnswer = (voice) => {
+      if (String(voice.currentRoomId) === String(chatId) &&
+          String(voiceCallApi.roomId) === String(chatId) && voiceCallApi.room?.remoteParticipants.size) {
+        markOutgoingCallAnswered(chatId);
       }
-      forceEndOutgoingRingingCall();
+    };
+    const unsubscribe = useCallStore.subscribe(detectAnswer);
+    detectAnswer(useCallStore.getState());
+    const outgoingTimeoutId = setTimeout(() => {
+      forceEndOutgoingRingingCall(chatId, true);
     }, CALL_RING_TIMEOUT_MS);
 
     return () => {
+      unsubscribe();
       clearTimeout(outgoingTimeoutId);
       stopOutgoingCallRingtone();
     };
@@ -601,6 +622,7 @@ const HomePage = () => {
     activeChatCall?.isAnswered,
     activeChatCall?.chatId,
     forceEndOutgoingRingingCall,
+    markOutgoingCallAnswered,
     stopOutgoingCallRingtone,
   ]);
 

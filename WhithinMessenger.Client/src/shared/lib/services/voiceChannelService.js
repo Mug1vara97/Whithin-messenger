@@ -35,14 +35,13 @@ class VoiceChannelService {
     this.socket = null;
     this.isConnected = false;
     this.reconnectAttempts = 0;
-    this.maxReconnectAttempts = 5;
     this.subscribedChannels = new Set();
     this.requestedChannels = new Map();
     this.refreshTimer = null;
   }
 
   connect() {
-    if (this.socket && this.isConnected) {
+    if (this.socket?.active) {
       console.log('[VoiceChannelService] Already connected');
       return;
     }
@@ -54,7 +53,6 @@ class VoiceChannelService {
       upgrade: false,
       rememberUpgrade: false,
       reconnection: true,
-      reconnectionAttempts: this.maxReconnectAttempts,
       reconnectionDelay: 1000,
       reconnectionDelayMax: 5000,
     });

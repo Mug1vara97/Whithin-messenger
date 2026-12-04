@@ -26,7 +26,6 @@ const VOICE_SERVER_CONFIG = {
   upgrade: false,
   rememberUpgrade: false,
   reconnection: true,
-  reconnectionAttempts: 10,
   reconnectionDelay: 1000,
   reconnectionDelayMax: 5000,
 };
@@ -143,8 +142,7 @@ class VoiceCallApi {
     this.userName = null;
     this.eventHandlers = new Map();
     this.hadSocketSession = false;
-    this.suppressReconnectEvent = false;
-    this.suppressRoomDisconnectEvents = 0;
+    this.joinedSocketId = null;
     this.recentPeerJoinedAt = new Map();
     this.screenShareStream = null;
     this.processAudioSession = null;
@@ -531,22 +529,22 @@ class VoiceCallApi {
     this.userId = userId;
     this.userName = userName;
 
+    if (this.socket) {
+      if (!this.socket.active) this.socket.connect();
+      return this.waitForSocket(this.socket);
+    }
     this.socket = io(serverUrl, VOICE_SERVER_CONFIG);
 
     // Регистрируем базовые обработчики сразу
     this.socket.on('disconnect', (reason) => {
       console.log('Disconnected from voice server:', reason);
       this.isConnected = false;
+      this.joinedSocketId = null;
       this.emit('voiceServerDisconnected', { reason });
     });
 
     this.socket.on('connect', () => {
       this.isConnected = true;
-      if (this.suppressReconnectEvent) {
-        this.suppressReconnectEvent = false;
-        this.hadSocketSession = false;
-        return;
-      }
       if (this.hadSocketSession) {
         this.emit('voiceServerReconnected');
       }
@@ -558,6 +556,9 @@ class VoiceCallApi {
     });
 
     this.socket.on('peerLeft', (data) => {
+      // A peer's signaling socket can leave while their LiveKit track stays
+      // subscribed. Detaching it here would silence them until a new track arrives.
+      if (this.room?.remoteParticipants.has(String(data.userId))) return;
       this.emit('peerLeft', {
         ...data,
         peerId: data.peerId || data.id,
@@ -671,41 +672,35 @@ class VoiceCallApi {
       }
     });
 
+    return this.waitForSocket(this.socket);
+  }
+
+  waitForSocket(socket) {
+    if (socket.connected) return Promise.resolve(socket);
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        reject(new Error('Connection timeout'));
-      }, 10000);
-
-      this.socket.on('connect', () => {
+      const cleanup = () => {
         clearTimeout(timeout);
-        this.isConnected = true;
-        console.log('Voice call connection established');
-        resolve(this.socket);
-      });
-
-      this.socket.on('connect_error', (error) => {
-        clearTimeout(timeout);
-        console.error('Failed to connect to voice server:', error);
-        reject(error);
-      });
+        socket.off('connect', connected);
+        socket.off('connect_error', failed);
+      };
+      const connected = () => { cleanup(); resolve(socket); };
+      const failed = (error) => { cleanup(); reject(error); };
+      const timeout = setTimeout(() => failed(new Error('Connection timeout')), 10000);
+      socket.once('connect', connected);
+      socket.once('connect_error', failed);
     });
   }
 
   async disconnectLiveKitRoom(room = this.room) {
     if (!room) return;
 
-    this.suppressRoomDisconnectEvents += 1;
-    try {
-      await releaseLiveKitLocalCapture(room);
-      this.stopLocalScreenShareStream();
-      await room.disconnect();
-    } finally {
-      this.suppressRoomDisconnectEvents = Math.max(0, this.suppressRoomDisconnectEvents - 1);
-    }
+    await releaseLiveKitLocalCapture(room);
+    this.stopLocalScreenShareStream();
+    await room.disconnect();
   }
 
   async disconnect() {
-    this.suppressReconnectEvent = true;
+    this.joinedSocketId = null;
 
     if (this.room) {
       const roomToClose = this.room;
@@ -725,11 +720,12 @@ class VoiceCallApi {
   // Выход из комнаты без закрытия соединения (для быстрого переключения между каналами)
   async leaveRoom() {
     const previousRoomId = this.roomId;
+    this.joinedSocketId = null;
+    this.roomId = null;
     
     if (this.room) {
       const roomToLeave = this.room;
       this.room = null;
-      this.roomId = null;
       await this.disconnectLiveKitRoom(roomToLeave);
     }
     
@@ -775,9 +771,6 @@ class VoiceCallApi {
         peerId: participant.identity,
         id: participant.identity,
         name: participant.name || participant.identity,
-        isMuted: false,
-        isAudioEnabled: true,
-        isGlobalAudioMuted: false,
       });
     });
     return peers;
@@ -809,127 +802,65 @@ class VoiceCallApi {
     });
   }
 
-  async joinRoom(roomId, name, userId, initialMuted = false, initialAudioEnabled = true, avatar = null, avatarColor = '#5865f2', nameplate = null, serverId = null) {
-    if (this.room && this.roomId != null && String(this.roomId) === String(roomId)) {
-      console.log('joinRoom: Already in this LiveKit room, syncing existing state');
-      this.syncExistingRemoteTracks();
-      return {
-        alreadyJoined: true,
-        existingPeers: this.getExistingRemotePeers(),
-        existingProducers: [],
-      };
+  async joinRoom(roomId, name, userId, initialMuted = false, initialAudioEnabled = true, avatar = null, avatarColor = '#5865f2', nameplate = null, serverId = null, restoreMedia = false) {
+    const socket = this.socket;
+    if (!socket?.connected) throw new Error('Not connected to voice server');
+
+    const socketId = socket.id;
+    const sameRoom = this.room && String(this.roomId) === String(roomId);
+    if (sameRoom && this.joinedSocketId === socketId) {
+      const existingPeers = this.getExistingRemotePeers();
+      if (!restoreMedia) this.syncExistingRemoteTracks();
+      return { alreadyJoined: true, existingPeers, existingProducers: [] };
     }
+    if (!sameRoom && this.room) await this.leaveRoom();
 
     this.resetPeerJoinedDedupe();
-
-    // Если уже есть активная комната, выходим из неё перед присоединением к новой (await — иначе старый захват микрофона может пересекаться с новым)
-    if (this.room && this.roomId !== roomId) {
-      console.log(`joinRoom: Leaving current room (${this.roomId}) before joining new room (${roomId})`);
-      const oldRoom = this.room;
-      this.room = null;
-      try {
-        await this.disconnectLiveKitRoom(oldRoom);
-      } catch (err) {
-        console.warn('Error disconnecting from previous room:', err);
-      }
+    // Socket.IO assigns a new id after a transport loss. The server needs a new
+    // join even if LiveKit kept both peer connections alive.
+    const response = await socket.timeout(10000).emitWithAck('join', {
+      roomId, name, userId, initialMuted, initialAudioEnabled, avatar, avatarColor,
+      nameplate, serverId: serverId ? String(serverId) : null,
+    });
+    if (response?.error) throw new Error(response.error);
+    if (socket !== this.socket || socket.id !== socketId) {
+      throw new Error('Voice signaling connection changed during join');
+    }
+    this.joinedSocketId = socketId;
+    this.roomId = roomId;
+    if (this.room && sameRoom) {
+      return { alreadyJoined: true, existingPeers: response.existingPeers || [] };
     }
 
-    return new Promise((resolve, reject) => {
-      const socket = this.socket;
-      if (!socket?.connected) {
-        reject(new Error('Not connected to voice server'));
-        return;
-      }
-
-      socket.emit('join', {
-        roomId,
-        name,
-        userId,
-        initialMuted,
-        initialAudioEnabled,
-        avatar,
-        avatarColor,
-        nameplate,
-        serverId: serverId ? String(serverId) : null,
-      }, async (response) => {
-        if (response && response.error) {
-          reject(new Error(response.error));
-          return;
-        }
-
-        try {
-          this.roomId = roomId;
-          
-          // Если комната уже существует и это та же комната, не создаем новую
-          if (this.room && this.roomId === roomId) {
-            console.log('joinRoom: Already in this room, skipping reconnection');
-            resolve({
-              token: response.token,
-              url: response.url,
-              existingPeers: response.existingPeers || []
-            });
-            return;
-          }
-          
-          // Create LiveKit room and connect
-          const roomOptions = getRoomOptions();
-          this.room = new Room(roomOptions);
-          
-          // Increase EventEmitter limit to avoid warnings
-          if (this.room.setMaxListeners) {
-            this.room.setMaxListeners(50);
-          }
-
-          // Connect to LiveKit
-          await this.room.connect(response.url, response.token);
-          console.log('Connected to LiveKit room:', roomId);
-
-          // Set initial microphone state (uses Focusrite-friendly capture options)
-          await this.setMicrophoneEnabled(!initialMuted);
-
-          // Set initial audio enabled state
-          // Note: LiveKit doesn't have a direct "audio output enabled" concept
-          // This is handled at the application level
-
-          // Setup event listeners
-          this.setupRoomEventListeners();
-          
-          // Handlers may register after connect; delay once so trackSubscribed listeners exist.
-          setTimeout(() => {
-            console.log('🔍 Checking for existing remote participants...');
-            console.log('🔍 Remote participants count:', this.room.remoteParticipants.size);
-            this.syncExistingRemoteTracks();
-          }, 500);
-
-          resolve({
-            token: response.token,
-            url: response.url,
-            existingPeers: response.existingPeers || []
-          });
-        } catch (error) {
-          console.error('Error connecting to LiveKit:', error);
-          reject(error);
-        }
-      });
-    });
+    const room = new Room(getRoomOptions());
+    this.room = room;
+    room.setMaxListeners?.(50);
+    try {
+      await room.connect(response.url, response.token);
+      // Recovery republishes the app's gated audio mix after the room connects.
+      if (!restoreMedia) await this.setMicrophoneEnabled(!initialMuted);
+      this.setupRoomEventListeners();
+    } catch (error) {
+      if (this.room === room) this.room = null;
+      if (!restoreMedia) await this.leaveRoom();
+      await room.disconnect();
+      throw error;
+    }
+    return response;
   }
 
   setupRoomEventListeners() {
-    if (!this.room) return;
+    const room = this.room;
+    if (!room) return;
 
-    this.room.on(RoomEvent.Disconnected, (reason) => {
-      if (
-        this.suppressRoomDisconnectEvents > 0
-        || isIntentionalLiveKitDisconnect(reason)
-      ) {
-        console.log('LiveKit room disconnected (ignored):', reason);
-        return;
-      }
-
-      console.warn('LiveKit room disconnected:', reason);
-      this.emit('roomDisconnected', { reason, roomId: this.roomId });
+    room.on(RoomEvent.Reconnected, () => {
+      if (this.room === room) this.emit('roomReconnected', { roomId: this.roomId });
+    });
+    room.on(RoomEvent.Disconnected, (reason) => {
+      if (this.room !== room || isIntentionalLiveKitDisconnect(reason)) return;
+      const roomId = this.roomId;
       this.room = null;
-      this.roomId = null;
+      this.emit('roomDisconnected', { reason, roomId });
     });
 
     // Track published (remote participant published a track)
@@ -1086,7 +1017,7 @@ class VoiceCallApi {
   // Get local audio track
   getLocalAudioTrack() {
     if (!this.room) return null;
-    const audioTrack = this.room.localParticipant.audioTrackPublications.values().next().value;
+    const audioTrack = this.room.localParticipant.getTrackPublication(Track.Source.Microphone);
     return audioTrack?.track || null;
   }
 

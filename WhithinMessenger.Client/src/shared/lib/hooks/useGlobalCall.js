@@ -64,7 +64,7 @@ export const useGlobalCall = (userId = null, userName = null) => {
   };
 
   // Проверка, активен ли звонок
-  const isCallActive = callContext.isInCall && callContext.isConnected;
+  const isCallActive = callContext.isInCall;
 
   // Получение информации о текущем звонке
   const getCallInfo = () => {

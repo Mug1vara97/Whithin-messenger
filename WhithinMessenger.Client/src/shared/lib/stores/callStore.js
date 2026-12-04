@@ -4,7 +4,7 @@ import { voiceCallApi, isIntentionalLiveKitDisconnect } from '../../../entities/
 import { NoiseSuppressionManager } from '../utils/noiseSuppression';
 import { audioNotificationManager } from '../utils/audioNotifications';
 import { VoiceActivityDetector, VOICE_ACTIVATION_VAD_OPTIONS } from '../utils/voiceActivityDetector';
-import { RoomEvent, Track } from 'livekit-client';
+import { ConnectionState, DisconnectReason, RoomEvent, Track } from 'livekit-client';
 import { userApi } from '../../../entities/user/api/userApi';
 import { MEDIA_BASE_URL } from '../constants/apiEndpoints';
 import { soundpadInAppMixer, usesInAppSoundpad } from '../soundpad/soundpadInAppMixer';
@@ -186,9 +186,17 @@ const participantHasProfileMedia = (participant) => Boolean(
 const normalizeChannelId = (channelId) => (channelId == null ? '' : String(channelId));
 
 let voiceJoinGeneration = 0;
+let desiredVoiceRoom = null;
+let recoveryTimer;
+const recoverableDisconnects = new Set([
+  undefined, DisconnectReason.UNKNOWN_REASON, DisconnectReason.SERVER_SHUTDOWN,
+  DisconnectReason.STATE_MISMATCH, DisconnectReason.MIGRATION, DisconnectReason.SIGNAL_CLOSE,
+  DisconnectReason.CONNECTION_TIMEOUT, DisconnectReason.MEDIA_FAILURE,
+]);
 let voiceJoinChain = Promise.resolve();
 
 const bumpVoiceJoinGeneration = () => {
+  clearTimeout(recoveryTimer);
   voiceJoinGeneration += 1;
   return voiceJoinGeneration;
 };
@@ -734,51 +742,48 @@ export const useCallStore = create(
         });
       },
 
-      handleVoiceConnectionLost: () => {
-        const state = get();
-        const roomId = state.currentRoomId;
-        if (!roomId) return;
-
-        const remoteParticipants = state.participants.filter(
-          (participant) => String(participant.userId) !== String(state.currentUserId)
-        );
-
-        remoteParticipants.forEach((participant) => {
-          get().cleanupVAD(participant.userId);
+      recoverActiveCall: () => {
+        const roomId = desiredVoiceRoom;
+        const generation = voiceJoinGeneration;
+        const current = () => roomId && isVoiceJoinCurrent(generation) &&
+          get().isInCall && isSameVoiceChannel(roomId, get().currentRoomId);
+        if (!current() || !voiceCallApi.socket?.connected) return;
+        clearTimeout(recoveryTimer);
+        return enqueueVoiceJoin(async () => {
+          if (!current() || !voiceCallApi.socket?.connected) return;
+          try {
+            await get().resyncActiveCall(roomId, generation);
+          } catch (error) {
+            if (!current()) return;
+            console.warn('[callStore] Voice recovery failed:', error);
+            if (error?.status === 401 || error?.status === 403) {
+              await get().handleRoomDisconnected({ roomId, reason: DisconnectReason.JOIN_FAILURE });
+            } else {
+              recoveryTimer = setTimeout(() => {
+                if (current()) get().recoverActiveCall();
+              }, 5000);
+            }
+          }
         });
-
-        set({
-          participants: state.participants.filter(
-            (participant) => String(participant.userId) === String(state.currentUserId)
-          ),
-          isConnected: false,
-        });
-
-        get().setVoiceChannelParticipants(
-          roomId,
-          state.currentUserId
-            ? [{
-                odUserId: state.currentUserId,
-                userId: state.currentUserId,
-                userName: state.currentUserName,
-                isMuted: state.isMuted,
-                isGlobalAudioMuted: state.isGlobalAudioMuted || false,
-                isAudioDisabled: state.isGlobalAudioMuted || false,
-                isDeafened: state.isGlobalAudioMuted || false,
-              }]
-            : []
-        );
       },
 
       handleRoomDisconnected: async (details = {}) => {
-        if (isIntentionalLiveKitDisconnect(details?.reason)) {
+        const endedChannelId = normalizeChannelId(details.roomId);
+        if (!isSameVoiceChannel(desiredVoiceRoom, endedChannelId) ||
+            !isSameVoiceChannel(get().currentRoomId, endedChannelId) || !get().isInCall) return;
+        if (isIntentionalLiveKitDisconnect(details.reason)) return;
+        if (recoverableDisconnects.has(details.reason)) {
+          voiceCallApi.stopLocalScreenShareStream();
+          set({
+            isScreenSharing: false, screenShareStream: null, localScreenTrackId: null,
+            isVideoEnabled: false, cameraStream: null, cameraStartedWithScreenShare: false,
+          });
+          get().recoverActiveCall();
           return;
         }
 
-        const state = get();
-        const endedChannelId = normalizeChannelId(state.currentRoomId || details.roomId);
-        if (!endedChannelId || !state.isInCall) return;
-
+        desiredVoiceRoom = null;
+        bumpVoiceJoinGeneration();
         console.warn('[callStore] Room disconnected, cleaning local call state:', details);
         try {
           await get()._leaveRoomCore();
@@ -1047,6 +1052,7 @@ export const useCallStore = create(
           voiceCallApi.off('voiceServerDisconnected');
           voiceCallApi.off('voiceServerReconnected');
           voiceCallApi.off('roomDisconnected');
+          voiceCallApi.off('roomReconnected');
           
           // Очищаем socket обработчики
           if (voiceCallApi.socket) {
@@ -1057,26 +1063,13 @@ export const useCallStore = create(
           await voiceCallApi.connect(userId, userName);
 
           voiceCallApi.on('voiceServerDisconnected', () => {
-            console.warn('[callStore] Voice server connection lost');
-            get().handleVoiceConnectionLost();
+            set({ isConnected: false });
           });
-
-          voiceCallApi.on('voiceServerReconnected', async () => {
-            const state = get();
-            if (!state.isInCall || !state.currentRoomId) return;
-
-            console.log('[callStore] Rejoining voice room after reconnect:', state.currentRoomId);
+          voiceCallApi.on('voiceServerReconnected', () => {
             set({ isConnected: true });
-            try {
-              await get().joinRoom(
-                state.currentRoomId,
-                state.currentCall?.channelName || state.currentRoomId,
-                state.currentCallServerId
-              );
-            } catch (error) {
-              console.error('Failed to rejoin voice room after reconnect:', error);
-            }
+            get().recoverActiveCall();
           });
+          voiceCallApi.on('roomReconnected', () => get().recoverActiveCall());
 
           voiceCallApi.on('roomDisconnected', async (details) => {
             await get().handleRoomDisconnected(details);
@@ -2023,7 +2016,7 @@ export const useCallStore = create(
       },
       
       applyExistingPeers: async (existingPeers) => {
-        if (!existingPeers?.length) return;
+        if (!Array.isArray(existingPeers)) return;
 
         const state = get();
         const existingByUserId = new Map(
@@ -2032,10 +2025,25 @@ export const useCallStore = create(
             participant,
           ]),
         );
-        const newMap = new Map(state.peerIdToUserIdMap);
+        const newMap = new Map();
+        const muteStates = new Map(state.participantMuteStates);
+        const audioStates = new Map(state.participantAudioStates);
+        const globalAudioStates = new Map(state.participantGlobalAudioStates);
+
+        const peerIdFor = (peer) => {
+          const peerId = peer.peerId || peer.id;
+          // Media-only snapshots identify peers by user ID. Keep the actual
+          // signaling socket ID from the last join acknowledgement when available.
+          return peerId && peerId !== peer.userId ? peerId :
+            existingByUserId.get(String(peer.userId))?.peerId || peer.userId;
+        };
 
         existingPeers.forEach((peer) => {
-          const socketId = peer.peerId || peer.id;
+          const id = String(peer.userId);
+          if (peer.isMuted !== undefined) muteStates.set(id, peer.isMuted);
+          if (peer.isAudioEnabled !== undefined) audioStates.set(id, peer.isAudioEnabled);
+          if (peer.isGlobalAudioMuted !== undefined) globalAudioStates.set(id, peer.isGlobalAudioMuted);
+          const socketId = peerIdFor(peer);
           if (socketId && peer.userId) {
             newMap.set(socketId, peer.userId);
           }
@@ -2045,7 +2053,7 @@ export const useCallStore = create(
           const previous = existingByUserId.get(String(peer.userId));
           return {
             userId: peer.userId,
-            peerId: peer.peerId || peer.id,
+            peerId: peerIdFor(peer),
             name: peer.name || previous?.name,
             isMuted: peer.isMuted ?? previous?.isMuted ?? false,
             isAudioEnabled: peer.isAudioEnabled !== undefined
@@ -2067,6 +2075,9 @@ export const useCallStore = create(
 
         set({
           peerIdToUserIdMap: newMap,
+          participantMuteStates: muteStates,
+          participantAudioStates: audioStates,
+          participantGlobalAudioStates: globalAudioStates,
           participants: existingPeers.map(buildParticipantFromPeer),
         });
 
@@ -2177,62 +2188,67 @@ export const useCallStore = create(
         get().setVoiceChannelParticipants(normalizeChannelId(roomId), channelParticipants);
       },
 
-      resyncActiveCall: async (roomId = null) => {
+      resyncActiveCall: async (roomId, generation = voiceJoinGeneration) => {
         const state = get();
-        const targetRoomId = normalizeChannelId(roomId || state.currentRoomId);
-        if (!targetRoomId || !voiceCallApi.room) return;
-
-        console.log('[callStore] Resyncing active call participants for room:', targetRoomId);
-
-        let userAvatar = null;
-        let userAvatarColor = '#5865f2';
-        let userNameplate = null;
-        try {
-          const profile = await userApi.getProfile(state.currentUserId);
-          if (profile) {
-            userAvatar = profile.avatar || null;
-            userAvatarColor = profile.avatarColor || '#5865f2';
-            userNameplate = profile.nameplate || null;
-          }
-        } catch (error) {
-          console.warn('Failed to load profile for resyncActiveCall:', error);
-        }
-
+        const current = () => isVoiceJoinCurrent(generation) &&
+          isSameVoiceChannel(desiredVoiceRoom, roomId) && isSameVoiceChannel(get().currentRoomId, roomId);
+        if (!current() || !voiceCallApi.socket?.connected) return;
+        const profile = state.selfVoiceProfile?.userId === String(state.currentUserId)
+          ? state.selfVoiceProfile.profile : null;
         const response = await voiceCallApi.joinRoom(
-          targetRoomId,
-          state.currentUserName,
-          state.currentUserId,
-          state.isMuted,
-          !state.isGlobalAudioMuted,
-          userAvatar,
-          userAvatarColor,
-          userNameplate,
-          state.currentCallServerId
+          roomId, state.currentUserName, state.currentUserId, state.isMuted,
+          !state.isGlobalAudioMuted, profile?.avatar, profile?.avatarColor,
+          profile?.nameplate, state.currentCallServerId, true
         );
+        if (!current()) return;
+        const room = voiceCallApi.room;
+        if (room?.state !== ConnectionState.Connected) return; // RoomEvent.Reconnected retries.
 
-        if (response?.existingPeers?.length) {
-          await get().applyExistingPeers(response.existingPeers);
-        } else {
-          await get().refreshVoiceChannelParticipantsList(targetRoomId);
-        }
-
+        const peers = new Map(voiceCallApi.getExistingRemotePeers().map(peer => [String(peer.userId), peer]));
+        for (const peer of response.existingPeers || []) peers.set(String(peer.userId), peer);
+        const profilesReady = get().applyExistingPeers([...peers.values()]);
         voiceCallApi.syncExistingRemoteTracks();
+        voiceChannelService.subscribeToChannel(roomId);
+        voiceChannelService.requestChannelParticipants(roomId, true);
 
-        const afterResync = get();
-        if (!afterResync.localVoiceActivityDetector) {
+        // A full ICE/session restart can replace the microphone publication even
+        // though the capture graph and incoming audio are still running.
+        const mixTrack = getMixedPublishTrack();
+        if (!state.localVoiceActivityDetector || state.localStream?.getAudioTracks()[0]?.readyState !== 'live' ||
+            (usesInAppSoundpad() && mixTrack?.readyState !== 'live')) {
           await get().createAudioStream();
+        } else if (usesInAppSoundpad()) {
+          const mic = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+          applyVoiceActivationTransmissionFromDetector(get());
+          if (!mic?.track) {
+            await room.localParticipant.publishTrack(mixTrack, { source: Track.Source.Microphone });
+          } else if (mic.track.mediaStreamTrack !== mixTrack) {
+            await mic.track.replaceTrack(mixTrack);
+          }
+          if (!current() || room !== voiceCallApi.room) return;
+          if (!room.localParticipant.isMicrophoneEnabled) await room.localParticipant.setMicrophoneEnabled(true);
+          for (const context of [state.audioContext, soundpadInAppMixer.getAudioContext()]) {
+            if (context?.state === 'suspended') context.resume().catch(console.warn);
+          }
+          applyVoiceActivationTransmissionFromDetector(get());
         }
-
-        voiceChannelService.subscribeToChannel(targetRoomId);
-        voiceChannelService.requestChannelParticipants(targetRoomId, true);
+        await profilesReady;
+        if (!current() || !voiceCallApi.socket?.connected) return;
+        voiceCallApi.broadcastMuteState(get().isMuted);
+        voiceCallApi.socket.emit('audioState', {
+          isEnabled: !get().isGlobalAudioMuted, isGlobalAudioMuted: get().isGlobalAudioMuted,
+          userId: get().currentUserId,
+        });
       },
 
       // Присоединение к комнате (очередь + generation — защита от гонок при быстром переключении каналов)
       joinRoom: async (roomId, channelName = null, serverId = null) => {
         const joinGen = bumpVoiceJoinGeneration();
         const normalizedRoomId = normalizeChannelId(roomId);
+        desiredVoiceRoom = normalizedRoomId;
 
         return enqueueVoiceJoin(async () => {
+          if (!isVoiceJoinCurrent(joinGen)) return;
           const state = get();
 
           if (
@@ -2257,12 +2273,12 @@ export const useCallStore = create(
             }
             get().registerCallOnlyVoiceChannel(normalizedRoomId, finalChannelName);
             console.log('joinRoom: Already in this room, resyncing participants');
-            await get().resyncActiveCall(normalizedRoomId);
-            return;
-          }
-
-          if (!isVoiceJoinCurrent(joinGen)) {
-            console.log('joinRoom: superseded before start');
+            try {
+              await get().resyncActiveCall(normalizedRoomId);
+            } catch (error) {
+              console.warn('[callStore] Resync failed, scheduling recovery:', error);
+              get().recoverActiveCall();
+            }
             return;
           }
 
@@ -2347,6 +2363,7 @@ export const useCallStore = create(
               },
             });
             get().registerCallOnlyVoiceChannel(normalizedRoomId, finalChannelName);
+            if (voiceCallApi.joinedSocketId !== voiceCallApi.socket?.id) get().recoverActiveCall();
 
             if (response.existingPeers?.length) {
               await get().applyExistingPeers(response.existingPeers);
@@ -2668,7 +2685,7 @@ export const useCallStore = create(
           };
 
           let stream = getLiveKitMicStream();
-          if (!stream) {
+          if (!stream && !usesInAppSoundpad()) {
             await room.localParticipant.setMicrophoneEnabled(!state.isMuted);
             await new Promise((resolve) => setTimeout(resolve, 200));
             stream = getLiveKitMicStream();
@@ -2796,7 +2813,7 @@ export const useCallStore = create(
             }
           }
           
-          applyVoiceActivationTransmission(get(), false);
+          applyVoiceActivationTransmissionFromDetector(get());
 
           await applyLiveVoiceCallSettings(get());
 
@@ -4074,6 +4091,7 @@ export const useCallStore = create(
 
       // Быстрый выход из комнаты без закрытия соединения (для переключения между каналами)
       leaveRoom: async () => {
+        desiredVoiceRoom = null;
         bumpVoiceJoinGeneration();
         return enqueueVoiceJoin(async () => {
           try {
@@ -4086,7 +4104,13 @@ export const useCallStore = create(
       },
       
       // Завершение звонка
-      endCall: async () => {
+      endCall: () => {
+        desiredVoiceRoom = null;
+        bumpVoiceJoinGeneration();
+        return enqueueVoiceJoin(() => get()._endCallCore());
+      },
+
+      _endCallCore: async () => {
         const endedChannelId = normalizeChannelId(get().currentRoomId);
         try {
           const state = get();
@@ -4110,6 +4134,7 @@ export const useCallStore = create(
           voiceCallApi.off('voiceServerDisconnected');
           voiceCallApi.off('voiceServerReconnected');
           voiceCallApi.off('roomDisconnected');
+          voiceCallApi.off('roomReconnected');
           
           // Очищаем socket обработчики
           if (voiceCallApi.socket) {
