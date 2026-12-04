@@ -154,16 +154,21 @@ const isBannerImage = (banner) => {
   return false;
 };
 
-const buildProfilePresentation = (profile) => {
+export const buildProfilePresentation = (profile) => {
   if (!profile) return null;
 
+  const mediaUrl = (value) => {
+    if (!value) return null;
+    if (/^(https?:\/\/|\/\/|blob:|data:)/i.test(value)) return value;
+    return `${MEDIA_BASE_URL.replace(/\/$/, '')}/${value.replace(/^\//, '')}`;
+  };
   const bannerIsImage = isBannerImage(profile.banner);
   const bannerValue = profile.banner
-    ? (bannerIsImage ? `${MEDIA_BASE_URL}${profile.banner}` : profile.banner)
+    ? (bannerIsImage ? mediaUrl(profile.banner) : profile.banner)
     : null;
 
   return {
-    avatar: profile.avatar ? `${MEDIA_BASE_URL}${profile.avatar}` : null,
+    avatar: mediaUrl(profile.avatar),
     avatarColor: profile.avatarColor || '#5865f2',
     banner: bannerValue,
     nameplate: profile.nameplate || null,
@@ -365,6 +370,8 @@ export const useCallStore = create(
       // Участники всех голосовых каналов (для отображения в списке каналов)
       // Map: channelId -> [{ userId, userName, avatar, avatarColor, isMuted }]
       voiceChannelParticipants: new Map(),
+      selfVoiceProfile: null,
+      rememberSelfVoiceProfile: (userId, profile) => set({ selfVoiceProfile: { userId: String(userId), profile } }),
       // Голосовые каналы, видимые в сайдбаре только на время звонка (например, приватный канал после переноса)
       callOnlyVoiceChannels: new Map(),
       
@@ -1133,22 +1140,7 @@ export const useCallStore = create(
             let profileData = null;
             try {
               const profile = await userApi.getProfile(peerData.userId);
-              if (profile) {
-                // Определяем, является ли banner изображением или цветом
-                const bannerIsImage = isBannerImage(profile.banner);
-                const bannerValue = profile.banner 
-                  ? (bannerIsImage ? `${MEDIA_BASE_URL}${profile.banner}` : profile.banner)
-                  : null;
-                
-                profileData = {
-                  avatar: profile.avatar ? `${MEDIA_BASE_URL}${profile.avatar}` : null,
-                  avatarColor: profile.avatarColor || '#5865f2',
-                  banner: bannerValue,
-                  nameplate: profile.nameplate || null,
-                  avatarDecoration: profile.avatarDecoration || null,
-                };
-                console.log('📸 Loaded profile for participant:', peerData.userId, profileData);
-              }
+              profileData = buildProfilePresentation(profile);
             } catch (error) {
               console.warn('Failed to load profile for participant:', peerData.userId, error);
             }
@@ -2138,7 +2130,10 @@ export const useCallStore = create(
           (participant) => String(participant.userId) === String(afterJoinState.currentUserId),
         );
 
-        if (participantHasProfileMedia(selfParticipant)) {
+        const cached = afterJoinState.selfVoiceProfile;
+        if (cached?.userId === String(afterJoinState.currentUserId)) {
+          Object.assign(currentUserData, cached.profile);
+        } else if (participantHasProfileMedia(selfParticipant)) {
           currentUserData.avatar = selfParticipant.avatar ?? null;
           currentUserData.avatarColor = selfParticipant.avatarColor || '#5865f2';
           currentUserData.banner = selfParticipant.banner ?? null;
@@ -2149,6 +2144,7 @@ export const useCallStore = create(
             const profile = await userApi.getProfile(afterJoinState.currentUserId);
             const presentation = buildProfilePresentation(profile);
             if (presentation) {
+              get().rememberSelfVoiceProfile(afterJoinState.currentUserId, presentation);
               currentUserData.avatar = presentation.avatar;
               currentUserData.avatarColor = presentation.avatarColor;
               currentUserData.banner = presentation.banner;

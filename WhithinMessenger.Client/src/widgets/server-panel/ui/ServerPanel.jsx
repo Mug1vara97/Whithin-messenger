@@ -137,7 +137,11 @@ const ServerPanel = ({
   const connectionRef = useRef(null);
   const currentServerRef = useRef(null);
   
-  const currentServer = server || selectedServer;
+  const selectedServerId = selectedServer?.serverId ?? selectedServer?.ServerId;
+  const loadedServerId = server?.serverId ?? server?.ServerId;
+  const currentServer = selectedServerId && String(loadedServerId) === String(selectedServerId)
+    ? server
+    : selectedServer;
   const isConnectingRef = useRef(false);
   const isOwner = checkIsServerOwner(currentServer, user?.id);
   const serverPermissions = getServerPermissions(currentServer);
@@ -662,8 +666,8 @@ const ServerPanel = ({
 
 
   const memoizedCategories = useMemo(() => {
-    return server?.categories ?? server?.Categories ?? currentServer?.categories ?? currentServer?.Categories ?? [];
-  }, [server?.categories, server?.Categories, currentServer?.categories, currentServer?.Categories]);
+    return currentServer?.categories ?? currentServer?.Categories ?? [];
+  }, [currentServer?.categories, currentServer?.Categories]);
 
   const handleChatClick = useCallback((chatId, groupName, chatType) => {
     if (!onChatSelected) return;
@@ -1310,6 +1314,7 @@ const ServerPanel = ({
           onOpenEventHandled={handleOpenEventHandled}
         />
         <CategoriesList
+          key={selectedServerId}
           categories={memoizedCategories}
           selectedChat={selectedChat}
           unreadCountByChat={unreadCountByChat}
@@ -1327,7 +1332,7 @@ const ServerPanel = ({
           onChannelSettings={userCanManageChannels ? handleChannelSettings : undefined}
           canManageChannels={userCanManageChannels}
           connection={connectionRef.current}
-          serverId={currentServer?.serverId}
+          serverId={selectedServerId}
           onServerDataUpdated={onServerDataUpdated}
           onCategoriesReordered={handleCategoriesReordered}
           onChatsReordered={handleChatsReordered}

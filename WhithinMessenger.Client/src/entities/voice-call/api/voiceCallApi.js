@@ -48,9 +48,29 @@ const ICE_SERVERS = [
   }
 ];
 
+function getCameraOptions() {
+  const isTauri = typeof window !== 'undefined' && Boolean(window.electronAPI?.isTauri);
+  const preset = isTauri ? VideoPresets.h720 : VideoPresets.h1080;
+  return {
+    capture: { resolution: { ...preset.resolution, frameRate: 30 } },
+    publish: {
+      videoCodec: 'vp8',
+      videoEncoding: {
+        ...preset.encoding,
+        maxFramerate: 30,
+        ...(isTauri ? { maxBitrate: 2_500_000 } : {}),
+      },
+      // WebView2 can struggle to encode multiple video layers while sharing a screen.
+      simulcast: !isTauri,
+      videoSimulcastLayers: isTauri ? [] : [VideoPresets.h360],
+    },
+  };
+}
+
 // Конфигурация LiveKit Room
 const getRoomOptions = () => {
   const { audio: micDefaults } = getAudioInputMediaConstraints();
+  const camera = getCameraOptions();
 
   return {
     rtcConfig: {
@@ -71,40 +91,8 @@ const getRoomOptions = () => {
       noiseSuppression: Boolean(micDefaults.noiseSuppression),
       autoGainControl: micDefaults.autoGainControl !== false,
     },
-    videoCaptureDefaults: (() => {
-      const isTauriShell = typeof window !== 'undefined' && Boolean(window.electronAPI?.isTauri);
-      if (isTauriShell) {
-        return {
-          resolution: VideoPresets.h720.resolution,
-          frameRate: 30,
-        };
-      }
-      return {
-        resolution: VideoPresets.h1080.resolution,
-        frameRate: 30,
-      };
-    })(),
-    publishDefaults: (() => {
-      const isTauriShell = typeof window !== 'undefined' && Boolean(window.electronAPI?.isTauri);
-      if (isTauriShell) {
-        return {
-          videoCodec: 'vp8',
-          videoEncoding: {
-            ...VideoPresets.h720.encoding,
-            maxBitrate: 2_500_000,
-            maxFramerate: 30,
-          },
-          simulcast: true,
-          videoSimulcastLayers: [VideoPresets.h360],
-        };
-      }
-      return {
-        videoCodec: 'vp8',
-        videoEncoding: VideoPresets.h1080.encoding,
-        simulcast: true,
-        videoSimulcastLayers: [VideoPresets.h360, VideoPresets.h720],
-      };
-    })(),
+    videoCaptureDefaults: camera.capture,
+    publishDefaults: camera.publish,
   };
 };
 
@@ -1190,48 +1178,13 @@ class VoiceCallApi {
       throw new Error('Not connected to room');
     }
     
-    if (enabled) {
-      // Tauri/WebView2: same philosophy as screen-share — VP8, capped 720p, no heavy 1080p
-      // simulcast stack (WebView2 software encode chokes on h1080 + 2 layers).
-      // Electron/Chromium can keep 1080p simulcast.
-      const isTauriShell = Boolean(window.electronAPI?.isTauri);
-      if (isTauriShell) {
-        await this.room.localParticipant.setCameraEnabled(
-          true,
-          {
-            resolution: VideoPresets.h720.resolution,
-            frameRate: 30,
-          },
-          {
-            videoCodec: 'vp8',
-            videoEncoding: {
-              ...VideoPresets.h720.encoding,
-              maxBitrate: 2_500_000,
-              maxFramerate: 30,
-            },
-            simulcast: true,
-            videoSimulcastLayers: [VideoPresets.h360],
-          },
-        );
-      } else {
-        // Камера: 1080p/30fps, VP8, simulcast [h360, h720]
-        await this.room.localParticipant.setCameraEnabled(
-          true,
-          {
-            resolution: VideoPresets.h1080.resolution,
-            frameRate: 30
-          },
-          {
-            videoCodec: 'vp8',
-            videoEncoding: VideoPresets.h1080.encoding,
-            simulcast: true,
-            videoSimulcastLayers: [VideoPresets.h360, VideoPresets.h720]
-          }
-        );
-      }
-    } else {
+    if (!enabled) {
       await this.room.localParticipant.setCameraEnabled(false);
+      return;
     }
+
+    const { capture, publish } = getCameraOptions();
+    await this.room.localParticipant.setCameraEnabled(true, capture, publish);
   }
 
   // Enable/disable screen share

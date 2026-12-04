@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useEffect, useMemo, useCallback } from 'react';
 import { People } from '@mui/icons-material';
 import { useGlobalCall } from '../../../shared/lib/hooks/useGlobalCall';
-import { useCallStore } from '../../../shared/lib/stores/callStore';
+import { buildProfilePresentation, useCallStore } from '../../../shared/lib/stores/callStore';
 import {
   selectActiveServerDeafened,
   selectActiveServerMuted,
@@ -11,7 +11,6 @@ import { useCallGridTestMode } from '../../../shared/lib/hooks/useCallGridTestMo
 import { VideoCallGrid } from '../../../shared/ui/atoms';
 import { createParticipant } from '../../../entities/video-call/model/types';
 import { userApi } from '../../../entities/user/api/userApi';
-import { MEDIA_BASE_URL } from '../../../shared/lib/constants/apiEndpoints';
 import {
   useDismissibleCallBanners,
   VoiceCallChromeOverlay
@@ -24,34 +23,6 @@ import { useMemberListPanelOpen } from '../../../shared/lib/hooks/useMemberListP
 import { useServerMemberListSidebar } from '../../../shared/lib/hooks/useServerMemberListSidebar';
 import './VoiceCallView.css';
 
-// Определяет, является ли banner путём к изображению или цветом
-const isBannerImage = (banner) => {
-  if (!banner) return false;
-  
-  // Если начинается с #, это цвет
-  if (banner.startsWith('#')) return false;
-  
-  // Если содержит расширения изображений, это путь к файлу
-  const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg', '.bmp'];
-  const lowerBanner = banner.toLowerCase();
-  if (imageExtensions.some(ext => lowerBanner.includes(ext))) return true;
-  
-  // Если начинается с http://, https://, /uploads/, /api/, это путь
-  if (banner.startsWith('http://') || 
-      banner.startsWith('https://') || 
-      banner.startsWith('/uploads/') || 
-      banner.startsWith('/api/') ||
-      banner.startsWith('uploads/')) {
-    return true;
-  }
-  
-  // Если это валидный hex-цвет (например, #5865f2), это цвет
-  const hexColorPattern = /^#[0-9A-Fa-f]{6}$/;
-  if (hexColorPattern.test(banner)) return false;
-  
-  // По умолчанию считаем цветом, если не похоже на путь
-  return false;
-};
 
 const VoiceCallView = ({
   channelId,
@@ -145,7 +116,10 @@ const VoiceCallView = ({
 
   const isServerMuted = useCallStore((state) => selectActiveServerMuted(state, serverId));
   const isServerDeafened = useCallStore((state) => selectActiveServerDeafened(state, serverId));
-  const [currentUserProfile, setCurrentUserProfile] = useState(null);
+  const cachedSelfProfile = useCallStore((state) => state.selfVoiceProfile);
+  const currentUserProfile = cachedSelfProfile?.userId === String(userId)
+    ? cachedSelfProfile.profile
+    : null;
   const {
     showErrorBanner,
     showAudioBlockedBanner,
@@ -196,30 +170,18 @@ const VoiceCallView = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelId, channelName, userId, userName]);
 
-  // Загружаем профиль текущего пользователя
   useEffect(() => {
-    if (userId) {
-      userApi.getProfile(userId)
-        .then(profile => {
-          if (profile) {
-            // Определяем, является ли banner изображением или цветом
-            const bannerIsImage = isBannerImage(profile.banner);
-            const bannerValue = profile.banner 
-              ? (bannerIsImage ? `${MEDIA_BASE_URL}${profile.banner}` : profile.banner)
-              : null;
-            
-            setCurrentUserProfile({
-              avatar: profile.avatar ? `${MEDIA_BASE_URL}${profile.avatar}` : null,
-              avatarColor: profile.avatarColor || '#5865f2',
-              banner: bannerValue,
-              avatarDecoration: profile.avatarDecoration || null,
-            });
-          }
-        })
-        .catch(error => {
-          console.warn('Failed to load current user profile:', error);
-        });
-    }
+    if (!userId) return;
+    let active = true;
+    userApi.getProfile(userId).then((profile) => {
+      const presentation = buildProfilePresentation(profile);
+      if (active && presentation) {
+        useCallStore.getState().rememberSelfVoiceProfile(userId, presentation);
+      }
+    }).catch((error) => {
+      console.warn('Failed to load current user profile:', error);
+    });
+    return () => { active = false; };
   }, [userId]);
 
   useEffect(() => {

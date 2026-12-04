@@ -71,9 +71,10 @@ const CategoriesList = ({
         callOnlyVoiceChannels,
         currentRoomId,
         isInCall,
-        currentCallServerId
+        currentCallServerId,
+        serverId
       ),
-    [localCategories, callOnlyVoiceChannels, isInCall, currentRoomId, currentCallServerId]
+    [localCategories, callOnlyVoiceChannels, isInCall, currentRoomId, currentCallServerId, serverId]
   );
 
   const upcomingEvents = useMemo(() => filterUpcomingEvents(events), [events]);

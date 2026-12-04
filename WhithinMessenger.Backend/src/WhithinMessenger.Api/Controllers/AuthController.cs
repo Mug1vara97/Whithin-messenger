@@ -282,7 +282,8 @@ public class AuthController : ControllerBase
 
         QrLoginSessions[sessionId] = state;
 
-        var qrPayload = $"whithin://qr-login?session={sessionId}";
+        // Existing Android releases register the legacy "within" scheme.
+        var qrPayload = $"within://qr-login?session={sessionId}";
         var webLink = $"{Request.Scheme}://{Request.Host}/qr-login?session={sessionId}";
 
         return Ok(new

@@ -76,12 +76,15 @@ export const mergeCallOnlyIntoCategories = (
   callOnlyMap,
   currentRoomId,
   isInCall = false,
-  currentCallServerId = null
+  currentCallServerId = null,
+  viewedServerId = null
 ) => {
   if (
     !isInCall ||
     !currentRoomId ||
     !currentCallServerId ||
+    !viewedServerId ||
+    String(currentCallServerId).toLowerCase() !== String(viewedServerId).toLowerCase() ||
     !callOnlyMap?.size ||
     !categories?.length
   ) {
