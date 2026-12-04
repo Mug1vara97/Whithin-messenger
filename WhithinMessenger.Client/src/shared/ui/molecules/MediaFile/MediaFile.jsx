@@ -18,6 +18,7 @@ import './MediaFile.css';
 /** Радиус кольца в viewBox 0..100 (видео ~176px в оболочке 200px → r≈44; обод снаружи — r≈47). */
 const VIDEO_NOTE_RING_R = 47;
 const VIDEO_NOTE_RING_LEN = 2 * Math.PI * VIDEO_NOTE_RING_R;
+let activeVideoNote = null;
 
 /** Видеокружок: один проход без зацикливания, клик — play/pause, кольцо прогресса, после конца — снова play с начала. */
 function VideoNoteCircle({ src, onPlaybackFailed }) {
@@ -28,6 +29,8 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
   const [progress, setProgress] = useState(0);
   const [ended, setEnded] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [duration, setDuration] = useState(0);
 
   const syncRingDash = useCallback((p) => {
     const el = ringProgressRef.current;
@@ -37,6 +40,8 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
   }, []);
 
   useEffect(() => {
+    setExpanded(false);
+    setDuration(0);
     setLoading(true);
     setProgress(0);
     setEnded(false);
@@ -51,6 +56,10 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
         /* ignore */
       }
     }
+    return () => {
+      if (activeVideoNote === v) activeVideoNote = null;
+      v?.pause();
+    };
   }, [src]);
 
   useLayoutEffect(() => {
@@ -110,17 +119,17 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
         setEnded(false);
         setProgress(0);
         v.muted = false;
-        v.play().catch(() => {});
+        v.play().catch((error) => { if (error.name !== 'AbortError') onPlaybackFailed?.(); });
         return;
       }
       if (v.paused) {
         v.muted = false;
-        v.play().catch(() => {});
+        v.play().catch((error) => { if (error.name !== 'AbortError') onPlaybackFailed?.(); });
       } else {
         v.pause();
       }
     },
-    [ended]
+    [ended, onPlaybackFailed]
   );
 
   const handleKeyDown = useCallback(
@@ -135,7 +144,8 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
 
   return (
     <div
-      className="media-video-note-shell"
+      className={`media-video-note-shell${expanded ? ' media-video-note-shell--expanded' : ''}`}
+      aria-pressed={playing}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       role="button"
@@ -178,16 +188,25 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
           src={src}
           playsInline
           preload="metadata"
-          onLoadedMetadata={markReady}
+          onLoadedMetadata={(event) => {
+            const seconds = event.currentTarget.duration;
+            setDuration(Number.isFinite(seconds) ? seconds : 0);
+            markReady();
+          }}
           onLoadedData={markReady}
           onCanPlay={markReady}
           onTimeUpdate={handleTimeUpdate}
           onPlay={() => {
+            const video = videoRef.current;
+            if (activeVideoNote !== video) activeVideoNote?.pause();
+            activeVideoNote = video;
+            setExpanded(true);
             playingRef.current = true;
             setPlaying(true);
             setEnded(false);
           }}
           onPause={() => {
+            if (activeVideoNote === videoRef.current) activeVideoNote = null;
             playingRef.current = false;
             setPlaying(false);
             const v = videoRef.current;
@@ -206,6 +225,7 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
             }
             playingRef.current = false;
             setEnded(true);
+            setExpanded(false);
             setPlaying(false);
             setProgress(1);
           }}
@@ -226,6 +246,11 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
           </div>
         )}
       </div>
+      {duration > 0 && (
+        <span className="media-video-note__duration">
+          {Math.floor(duration / 60)}:{String(Math.floor(duration % 60)).padStart(2, '0')}
+        </span>
+      )}
     </div>
   );
 }
