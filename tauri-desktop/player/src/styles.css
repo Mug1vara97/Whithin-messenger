@@ -1581,3 +1581,19 @@ input {
     var(--hero-image, none) center 25% / cover no-repeat,
     linear-gradient(180deg, rgba(var(--primary-rgb), 0.35), transparent);
 }
+.playlist-section { display: grid; gap: 12px; margin-block: 12px 20px; }
+.tracks--playlists .tracks__head,
+.tracks--playlists .track {
+  grid-template-columns: 40px minmax(0, 1fr) 170px 64px;
+}
+.playlist-picker { width: 92px; }
+.playlist-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.playlist-actions input,
+.playlist-picker {
+  color: var(--text);
+  background: var(--background-primary);
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 5px 8px;
+  max-width: 100%;
+}

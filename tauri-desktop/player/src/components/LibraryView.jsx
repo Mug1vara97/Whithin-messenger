@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { PlayButton } from './PlayButton';
+import { PlaylistShelf } from './Playlists';
 import { TrackTable } from './TrackTable';
 import { formatTotal, pluralTracks } from '../lib/format';
 import { useLibrary } from '../store/library';
@@ -65,6 +66,7 @@ export function LibraryView({ onSearch }) {
       </header>
 
       <div className="view__body">
+        <PlaylistShelf />
         <div className="action-bar">
           <PlayButton playing={isActive && playing} onClick={onPlay} />
           <button
