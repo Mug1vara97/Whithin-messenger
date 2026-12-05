@@ -9,9 +9,10 @@
   overflow: hidden;
 }
 
-.server-panel-header {
+.server-panel .server-panel-header {
   background: var(--surface);
   position: relative;
+  z-index: 20;
   overflow: visible;
   height: 52px;
   min-height: 52px;
@@ -64,6 +65,10 @@ html:not([data-interface-design='system24']):not([data-interface-design='rounded
 
 .server-info {
   display: flex;
+  font: inherit;
+  text-align: left;
+  border: 0;
+  background: transparent;
   align-items: center;
   justify-content: space-between;
   cursor: pointer;
@@ -82,7 +87,7 @@ html:not([data-interface-design='system24']):not([data-interface-design='rounded
   background-color: rgba(0, 0, 0, 0.2);
 }
 
-.server-info h3 {
+.server-info-name {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
@@ -114,6 +119,7 @@ html:not([data-interface-design='system24']):not([data-interface-design='rounded
 
 .server-dropdown {
   position: absolute;
+  top: 52px;
   left: 12px;
   right: 12px;
   background: var(--background);

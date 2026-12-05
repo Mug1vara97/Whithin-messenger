@@ -1197,10 +1197,22 @@ const ServerPanel = ({
             />
           </>
         )}
-        <div className="server-info" onClick={() => setShowDropdown(!showDropdown)}>
-          <h3>{currentServer.Name || currentServer.name}</h3>
-          <span className="dropdown-arrow">▼</span>
-        </div>
+        <button
+          type="button"
+          className="server-info"
+          aria-expanded={showDropdown}
+          onClick={() => setShowDropdown((open) => !open)}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            setShowDropdown(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setShowDropdown(false);
+          }}
+        >
+          <span className="server-info-name">{currentServer.Name || currentServer.name}</span>
+          <span className="dropdown-arrow" aria-hidden="true">▼</span>
+        </button>
         {showDropdown && (
           <div className="server-dropdown">
             {userCanManageServer && (

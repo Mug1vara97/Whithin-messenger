@@ -480,7 +480,7 @@
 
 /* TUI typography */
 [data-interface-design='system24'] .chat-list-header,
-[data-interface-design='system24'] .server-panel-header h3,
+[data-interface-design='system24'] .server-panel-header .server-info-name,
 [data-interface-design='system24'] .discovery-sidebar__header h3,
 [data-interface-design='system24'] .chat-header h2,
 [data-interface-design='system24'] .discovery-main__title,

@@ -139,11 +139,8 @@
 [data-interface-design='rounded'] .server-panel .server-panel-header.with-banner {
   display: flex;
   flex-direction: column;
+  overflow: visible;
   background: var(--surface);
-}
-
-[data-interface-design='rounded'] .server-panel .server-panel-header.with-banner {
-  overflow: hidden;
 }
 
 [data-interface-design='rounded'] .server-panel .server-panel-header.with-banner .server-panel-banner {

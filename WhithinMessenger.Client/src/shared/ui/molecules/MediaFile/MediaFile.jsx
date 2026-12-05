@@ -24,6 +24,8 @@ let activeVideoNote = null;
 function VideoNoteCircle({ src, onPlaybackFailed }) {
   const videoRef = useRef(null);
   const ringProgressRef = useRef(null);
+  const ringHandleRef = useRef(null);
+  const scrub = useRef(null);
   const playingRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [progress, setProgress] = useState(0);
@@ -33,6 +35,10 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
   const [duration, setDuration] = useState(0);
 
   const syncRingDash = useCallback((p) => {
+    const fraction = Math.min(1, Math.max(0, p));
+    const angle = fraction * 2 * Math.PI - Math.PI / 2;
+    ringHandleRef.current?.setAttribute('cx', String(50 + VIDEO_NOTE_RING_R * Math.cos(angle)));
+    ringHandleRef.current?.setAttribute('cy', String(50 + VIDEO_NOTE_RING_R * Math.sin(angle)));
     const el = ringProgressRef.current;
     if (el) {
       el.style.strokeDashoffset = String(VIDEO_NOTE_RING_LEN * (1 - Math.min(1, Math.max(0, p))));
@@ -40,6 +46,7 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
   }, []);
 
   useEffect(() => {
+    scrub.current = null;
     setExpanded(false);
     setDuration(0);
     setLoading(true);
@@ -81,7 +88,7 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
     const v = videoRef.current;
     if (!v?.duration || !Number.isFinite(v.duration) || v.duration <= 0) return;
     const p = Math.min(1, v.currentTime / v.duration);
-    if (!playingRef.current) {
+    if (!playingRef.current && scrub.current == null) {
       setProgress(p);
       syncRingDash(p);
     }
@@ -95,7 +102,7 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
     const tick = () => {
       if (stopped) return;
       const v = videoRef.current;
-      if (v?.duration && Number.isFinite(v.duration) && v.duration > 0) {
+      if (scrub.current == null && v?.duration && Number.isFinite(v.duration) && v.duration > 0) {
         const p = Math.min(1, v.currentTime / v.duration);
         syncRingDash(p);
       }
@@ -142,23 +149,30 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
     [handleClick]
   );
 
+  const moveScrub = (event) => {
+    const rect = event.currentTarget.ownerSVGElement.getBoundingClientRect();
+    const angle = Math.atan2(event.clientY - rect.top - rect.height / 2, event.clientX - rect.left - rect.width / 2);
+    const value = ((angle / (2 * Math.PI) + 1.25) % 1);
+    scrub.current = { id: event.pointerId, value };
+    syncRingDash(value);
+  };
+  const finishScrub = (event, commit) => {
+    if (scrub.current?.id !== event.pointerId) return;
+    const value = scrub.current.value;
+    scrub.current = null;
+    const video = videoRef.current;
+    if (!video || !duration) return;
+    if (commit) video.currentTime = Math.min(value * duration, Math.max(0, duration - 0.01));
+    const displayed = commit ? video.currentTime / duration : progress;
+    setProgress(displayed);
+    syncRingDash(displayed);
+  };
+
   return (
     <div
       className={`media-video-note-shell${expanded ? ' media-video-note-shell--expanded' : ''}`}
-      aria-pressed={playing}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
-      title={
-        ended
-          ? 'Нажмите — посмотреть снова'
-          : playing
-            ? 'Нажмите — пауза'
-            : 'Нажмите — воспроизвести со звуком'
-      }
     >
-      <svg
+      {expanded && <svg
         className="media-video-note__ring"
         viewBox="0 0 100 100"
         aria-hidden
@@ -180,8 +194,40 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
           strokeDasharray={VIDEO_NOTE_RING_LEN}
           transform="rotate(-90 50 50)"
         />
-      </svg>
-      <div className="media-video-note">
+        <circle ref={ringHandleRef} className="media-video-note__ring-handle" cx="50" cy="3" r="2.1" />
+        {duration > 0 && <circle
+          className="media-video-note__ring-target"
+          cx="50" cy="50" r={VIDEO_NOTE_RING_R} fill="none"
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !event.isPrimary) return;
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            moveScrub(event);
+          }}
+          onPointerMove={(event) => {
+            if (scrub.current?.id === event.pointerId) moveScrub(event);
+          }}
+          onPointerUp={(event) => finishScrub(event, true)}
+          onPointerCancel={(event) => finishScrub(event, false)}
+          onLostPointerCapture={(event) => finishScrub(event, false)}
+          onClick={(event) => event.stopPropagation()}
+        />}
+      </svg>}
+      <div className="media-video-note"
+      aria-pressed={playing}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      role="button"
+      tabIndex={0}
+      title={
+        ended
+          ? 'Нажмите — посмотреть снова'
+          : playing
+            ? 'Нажмите — пауза'
+            : 'Нажмите — воспроизвести со звуком'
+      }
+      >
         <video
           ref={videoRef}
           className="media-video-note__video"
@@ -246,10 +292,16 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
           </div>
         )}
       </div>
-      {duration > 0 && (
-        <span className="media-video-note__duration">
-          {Math.floor(duration / 60)}:{String(Math.floor(duration % 60)).padStart(2, '0')}
-        </span>
+      {expanded && duration > 0 && (
+        <input className="media-video-note__seek" type="range" min="0" max={duration} step="0.1"
+          aria-label="Перемотка видеосообщения" defaultValue={progress * duration}
+          onClick={(event) => event.stopPropagation()}
+          onFocus={(event) => { event.currentTarget.value = videoRef.current?.currentTime ?? 0; }}
+          onChange={(event) => {
+            const video = videoRef.current;
+            if (video) video.currentTime = Math.min(event.currentTarget.valueAsNumber, Math.max(0, duration - 0.01));
+          }}
+        />
       )}
     </div>
   );
