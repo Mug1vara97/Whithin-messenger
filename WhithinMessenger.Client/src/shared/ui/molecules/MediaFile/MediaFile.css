@@ -464,6 +464,10 @@
   transition: width 180ms ease;
 }
 
+.media-file:has(.media-video-note-shell--expanded) {
+  width: 416px;
+}
+
 .media-video-note__seek {
   position: absolute;
   bottom: 8%;
