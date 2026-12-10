@@ -10,21 +10,24 @@ import VideoPlayer from './VideoPlayer';
 import ImageIcon from '@mui/icons-material/Image';
 import VideocamIcon from '@mui/icons-material/Videocam';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import FolderZipIcon from '@mui/icons-material/FolderZip';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import './MediaFile.css';
 
-const VIDEO_NOTE_RING_R = 47;
-const VIDEO_NOTE_RING_LEN = 2 * Math.PI * VIDEO_NOTE_RING_R;
 let activeVideoNote = null;
+
+function formatVideoNoteTime(seconds) {
+  const total = Math.ceil(Math.max(0, seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
 
 function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
   const videoRef = useRef(null);
   const playButtonRef = useRef(null);
   const ringProgressRef = useRef(null);
   const ringHandleRef = useRef(null);
+  const timeRef = useRef(null);
   const scrub = useRef(null);
   const playingRef = useRef(false);
   const [loading, setLoading] = useState(true);
@@ -33,22 +36,29 @@ function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
   const [playing, setPlaying] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [duration, setDuration] = useState(0);
+  const [seeking, setSeeking] = useState(false);
   const showSkeleton = loading && !poster;
 
   const collapse = useCallback(() => {
     scrub.current = null;
+    setSeeking(false);
     videoRef.current?.pause();
     setExpanded(false);
   }, []);
 
   const syncRingDash = useCallback((p) => {
     const fraction = Math.min(1, Math.max(0, p));
-    const angle = fraction * 2 * Math.PI - Math.PI / 2;
-    ringHandleRef.current?.setAttribute('cx', String(50 + VIDEO_NOTE_RING_R * Math.cos(angle)));
-    ringHandleRef.current?.setAttribute('cy', String(50 + VIDEO_NOTE_RING_R * Math.sin(angle)));
-    const el = ringProgressRef.current;
-    if (el) {
-      el.style.strokeDashoffset = String(VIDEO_NOTE_RING_LEN * (1 - Math.min(1, Math.max(0, p))));
+    ringHandleRef.current?.style.setProperty('rotate', `${fraction * 360}deg`);
+    const arc = ringProgressRef.current;
+    if (arc) {
+      arc.style.strokeDashoffset = String(100 * (1 - fraction));
+      arc.style.visibility = fraction > 0 ? '' : 'hidden';
+    }
+    const time = arc && timeRef.current;
+    const duration = videoRef.current?.duration;
+    if (time && Number.isFinite(duration)) {
+      const label = formatVideoNoteTime(duration * (1 - fraction));
+      if (time.textContent !== label) time.textContent = label;
     }
   }, []);
 
@@ -151,6 +161,7 @@ function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
     if (scrub.current?.id !== event.pointerId) return;
     const value = scrub.current.value;
     scrub.current = null;
+    setSeeking(false);
     const video = videoRef.current;
     if (!video || !duration) return;
     if (commit) {
@@ -173,31 +184,31 @@ function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
       }}
     >
       {expanded && <svg
-        className="media-video-note__ring"
-        viewBox="0 0 100 100"
+        className={`media-video-note__ring${playing ? '' : ' media-video-note__ring--paused'}${seeking ? ' media-video-note__ring--seeking' : ''}`}
         aria-hidden
       >
         <circle
           className="media-video-note__ring-track"
-          cx="50"
-          cy="50"
-          r={VIDEO_NOTE_RING_R}
+          cx="50%"
+          cy="50%"
           fill="none"
         />
         <circle
           ref={ringProgressRef}
           className="media-video-note__ring-progress"
-          cx="50"
-          cy="50"
-          r={VIDEO_NOTE_RING_R}
+          cx="50%"
+          cy="50%"
           fill="none"
-          strokeDasharray={VIDEO_NOTE_RING_LEN}
-          transform="rotate(-90 50 50)"
+          pathLength="100"
+          strokeDasharray="100"
+          strokeDashoffset="100"
         />
-        <circle ref={ringHandleRef} className="media-video-note__ring-handle" cx="50" cy="3" r="2.1" />
+        <g ref={ringHandleRef} className="media-video-note__ring-handle">
+          <circle cx="50%" />
+        </g>
         {duration > 0 && <circle
           className="media-video-note__ring-target"
-          cx="50" cy="50" r={VIDEO_NOTE_RING_R} fill="none"
+          cx="50%" cy="50%" fill="none"
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
             event.preventDefault();
@@ -205,6 +216,7 @@ function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
             event.currentTarget.setPointerCapture(event.pointerId);
             const fraction = readRingFraction(event);
             scrub.current = { id: event.pointerId, fraction, value: fraction };
+            setSeeking(true);
             syncRingDash(fraction);
           }}
           onPointerMove={moveScrub}
@@ -282,22 +294,16 @@ function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
             <div className="skeleton-icon"><VideocamIcon sx={{ fontSize: 40 }} /></div>
           </div>
         )}
-        {!showSkeleton && !playing && (
+        {!showSkeleton && !expanded && (
           <div className="media-video-note__badge" aria-hidden>
-            <PlayArrowIcon sx={{ fontSize: 44, color: '#fff' }} />
+          <PlayArrowIcon fontSize="inherit" />
           </div>
         )}
       </button>
-      {expanded && (
-        <button type="button" className="media-video-note__collapse" aria-label="Свернуть видеосообщение"
-          onClick={(event) => {
-            event.stopPropagation();
-            collapse();
-            playButtonRef.current?.focus();
-          }}
-        >
-          <CloseIcon fontSize="inherit" />
-        </button>
+      {duration > 0 && (
+        <span className="media-video-note__time" ref={timeRef}>
+          {formatVideoNoteTime(expanded ? duration * (1 - progress) : duration)}
+        </span>
       )}
       {expanded && duration > 0 && (
         <input className="media-video-note__seek" type="range" min="0" max={duration} step="0.1"
