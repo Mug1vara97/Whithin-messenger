@@ -10,19 +10,19 @@ import VideoPlayer from './VideoPlayer';
 import ImageIcon from '@mui/icons-material/Image';
 import VideocamIcon from '@mui/icons-material/Videocam';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import CloseIcon from '@mui/icons-material/Close';
 import DownloadIcon from '@mui/icons-material/Download';
 import FolderZipIcon from '@mui/icons-material/FolderZip';
 import InsertDriveFileIcon from '@mui/icons-material/InsertDriveFile';
 import './MediaFile.css';
 
-/** Радиус кольца в viewBox 0..100 (видео ~176px в оболочке 200px → r≈44; обод снаружи — r≈47). */
 const VIDEO_NOTE_RING_R = 47;
 const VIDEO_NOTE_RING_LEN = 2 * Math.PI * VIDEO_NOTE_RING_R;
 let activeVideoNote = null;
 
-/** Видеокружок: один проход без зацикливания, клик — play/pause, кольцо прогресса, после конца — снова play с начала. */
-function VideoNoteCircle({ src, onPlaybackFailed }) {
+function VideoNoteCircle({ src, poster, onPlaybackFailed }) {
   const videoRef = useRef(null);
+  const playButtonRef = useRef(null);
   const ringProgressRef = useRef(null);
   const ringHandleRef = useRef(null);
   const scrub = useRef(null);
@@ -33,6 +33,13 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
   const [playing, setPlaying] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [duration, setDuration] = useState(0);
+  const showSkeleton = loading && !poster;
+
+  const collapse = useCallback(() => {
+    scrub.current = null;
+    videoRef.current?.pause();
+    setExpanded(false);
+  }, []);
 
   const syncRingDash = useCallback((p) => {
     const fraction = Math.min(1, Math.max(0, p));
@@ -46,33 +53,17 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
   }, []);
 
   useEffect(() => {
-    scrub.current = null;
-    setExpanded(false);
-    setDuration(0);
-    setLoading(true);
-    setProgress(0);
-    setEnded(false);
-    setPlaying(false);
-    playingRef.current = false;
     const v = videoRef.current;
-    if (v) {
-      try {
-        v.pause();
-        v.currentTime = 0;
-      } catch {
-        /* ignore */
-      }
-    }
     return () => {
-      if (activeVideoNote === v) activeVideoNote = null;
+      if (activeVideoNote?.video === v) activeVideoNote = null;
       v?.pause();
     };
-  }, [src]);
+  }, []);
 
   useLayoutEffect(() => {
     if (playing) return;
     syncRingDash(progress);
-  }, [progress, playing, syncRingDash]);
+  }, [progress, playing, expanded, syncRingDash]);
 
   useEffect(() => {
     if (!loading) return undefined;
@@ -121,40 +112,40 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
       e.stopPropagation();
       const v = videoRef.current;
       if (!v) return;
-      if (ended) {
+      if (v.ended) {
         v.currentTime = 0;
         setEnded(false);
         setProgress(0);
-        v.muted = false;
-        v.play().catch((error) => { if (error.name !== 'AbortError') onPlaybackFailed?.(); });
-        return;
       }
       if (v.paused) {
-        v.muted = false;
         v.play().catch((error) => { if (error.name !== 'AbortError') onPlaybackFailed?.(); });
       } else {
         v.pause();
       }
     },
-    [ended, onPlaybackFailed]
+    [onPlaybackFailed]
   );
 
-  const handleKeyDown = useCallback(
-    (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        handleClick(e);
-      }
-    },
-    [handleClick]
-  );
-
-  const moveScrub = (event) => {
+  const readRingFraction = (event) => {
     const rect = event.currentTarget.ownerSVGElement.getBoundingClientRect();
     const angle = Math.atan2(event.clientY - rect.top - rect.height / 2, event.clientX - rect.left - rect.width / 2);
-    const value = ((angle / (2 * Math.PI) + 1.25) % 1);
-    scrub.current = { id: event.pointerId, value };
-    syncRingDash(value);
+    return (angle / (2 * Math.PI) + 1.25) % 1;
+  };
+  const seek = (value) => {
+    const video = videoRef.current;
+    if (!video || !duration) return;
+    video.currentTime = Math.min(value * duration, Math.max(0, duration - 0.001));
+    setProgress(video.currentTime / duration);
+    syncRingDash(video.currentTime / duration);
+  };
+  const moveScrub = (event) => {
+    const drag = scrub.current;
+    if (drag?.id !== event.pointerId) return;
+    const fraction = readRingFraction(event);
+    const delta = (fraction - drag.fraction + 1.5) % 1 - 0.5;
+    drag.fraction = fraction;
+    drag.value = Math.max(0, Math.min(1, drag.value + delta));
+    syncRingDash(drag.value);
   };
   const finishScrub = (event, commit) => {
     if (scrub.current?.id !== event.pointerId) return;
@@ -162,15 +153,24 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
     scrub.current = null;
     const video = videoRef.current;
     if (!video || !duration) return;
-    if (commit) video.currentTime = Math.min(value * duration, Math.max(0, duration - 0.01));
-    const displayed = commit ? video.currentTime / duration : progress;
-    setProgress(displayed);
-    syncRingDash(displayed);
+    if (commit) {
+      seek(value);
+    } else {
+      const current = video.currentTime / duration;
+      setProgress(current);
+      syncRingDash(current);
+    }
   };
 
   return (
     <div
       className={`media-video-note-shell${expanded ? ' media-video-note-shell--expanded' : ''}`}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !expanded) return;
+        event.stopPropagation();
+        collapse();
+        playButtonRef.current?.focus();
+      }}
     >
       {expanded && <svg
         className="media-video-note__ring"
@@ -203,24 +203,26 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
             event.preventDefault();
             event.stopPropagation();
             event.currentTarget.setPointerCapture(event.pointerId);
+            const fraction = readRingFraction(event);
+            scrub.current = { id: event.pointerId, fraction, value: fraction };
+            syncRingDash(fraction);
+          }}
+          onPointerMove={moveScrub}
+          onPointerUp={(event) => {
             moveScrub(event);
+            finishScrub(event, true);
           }}
-          onPointerMove={(event) => {
-            if (scrub.current?.id === event.pointerId) moveScrub(event);
-          }}
-          onPointerUp={(event) => finishScrub(event, true)}
           onPointerCancel={(event) => finishScrub(event, false)}
           onLostPointerCapture={(event) => finishScrub(event, false)}
           onClick={(event) => event.stopPropagation()}
         />}
       </svg>}
-      <div className="media-video-note"
-      aria-pressed={playing}
-      onClick={handleClick}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
-      title={
+      <button
+        ref={playButtonRef}
+        type="button"
+        className="media-video-note"
+        onClick={handleClick}
+        aria-label={
         ended
           ? 'Нажмите — посмотреть снова'
           : playing
@@ -232,27 +234,28 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
           ref={videoRef}
           className="media-video-note__video"
           src={src}
+          poster={poster || undefined}
           playsInline
           preload="metadata"
-          onLoadedMetadata={(event) => {
+          onDurationChange={(event) => {
             const seconds = event.currentTarget.duration;
             setDuration(Number.isFinite(seconds) ? seconds : 0);
-            markReady();
           }}
           onLoadedData={markReady}
           onCanPlay={markReady}
           onTimeUpdate={handleTimeUpdate}
+          onSeeked={handleTimeUpdate}
           onPlay={() => {
             const video = videoRef.current;
-            if (activeVideoNote !== video) activeVideoNote?.pause();
-            activeVideoNote = video;
+            if (!video || video.paused) return;
+            if (activeVideoNote?.video !== video) activeVideoNote?.collapse();
+            activeVideoNote = { video, collapse };
             setExpanded(true);
             playingRef.current = true;
             setPlaying(true);
             setEnded(false);
           }}
           onPause={() => {
-            if (activeVideoNote === videoRef.current) activeVideoNote = null;
             playingRef.current = false;
             setPlaying(false);
             const v = videoRef.current;
@@ -261,14 +264,7 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
             }
           }}
           onEnded={() => {
-            const v = videoRef.current;
-            if (v) {
-              try {
-                v.pause();
-              } catch {
-                /* ignore */
-              }
-            }
+            if (activeVideoNote?.video === videoRef.current) activeVideoNote = null;
             playingRef.current = false;
             setEnded(true);
             setExpanded(false);
@@ -280,27 +276,35 @@ function VideoNoteCircle({ src, onPlaybackFailed }) {
             onPlaybackFailed?.();
           }}
         />
-        {loading && (
+        {showSkeleton && (
           <div className="media-skeleton media-skeleton-video media-video-note__skeleton">
             <div className="skeleton-shimmer" />
             <div className="skeleton-icon"><VideocamIcon sx={{ fontSize: 40 }} /></div>
           </div>
         )}
-        {!loading && !playing && (
+        {!showSkeleton && !playing && (
           <div className="media-video-note__badge" aria-hidden>
             <PlayArrowIcon sx={{ fontSize: 44, color: '#fff' }} />
           </div>
         )}
-      </div>
+      </button>
+      {expanded && (
+        <button type="button" className="media-video-note__collapse" aria-label="Свернуть видеосообщение"
+          onClick={(event) => {
+            event.stopPropagation();
+            collapse();
+            playButtonRef.current?.focus();
+          }}
+        >
+          <CloseIcon fontSize="inherit" />
+        </button>
+      )}
       {expanded && duration > 0 && (
         <input className="media-video-note__seek" type="range" min="0" max={duration} step="0.1"
           aria-label="Перемотка видеосообщения" defaultValue={progress * duration}
           onClick={(event) => event.stopPropagation()}
           onFocus={(event) => { event.currentTarget.value = videoRef.current?.currentTime ?? 0; }}
-          onChange={(event) => {
-            const video = videoRef.current;
-            if (video) video.currentTime = Math.min(event.currentTarget.valueAsNumber, Math.max(0, duration - 0.01));
-          }}
+          onChange={(event) => seek(event.currentTarget.valueAsNumber / duration)}
         />
       )}
     </div>
@@ -398,7 +402,9 @@ const MediaFile = ({ mediaFile }) => {
       if (isVideoNote && !videoError) {
         return (
           <VideoNoteCircle
+            key={videoUrl}
             src={videoUrl}
+            poster={buildMediaUrl(mediaFile.thumbnailPath)}
             onPlaybackFailed={() => {
               setVideoLoading(false);
               setVideoError(true);

@@ -995,6 +995,33 @@
   margin: 0;
 }
 
+@media (max-width: 768px) {
+  .message:has(> .message-content > .message-media-block > .message-media .media-video-note-shell--expanded) {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  .message:has(> .message-content > .message-media-block > .message-media .media-video-note-shell--expanded) > .message-content,
+  .message-content > .message-media-block:has(> .message-media .media-video-note-shell--expanded) {
+    display: contents;
+  }
+
+  .message-content:has(> .message-media-block > .message-media .media-video-note-shell--expanded) > *,
+  .message-content > .message-media-block:has(> .message-media .media-video-note-shell--expanded) > * {
+    grid-column: 2;
+    min-width: 0;
+  }
+
+  .message-content > .message-media-block > .message-media:has(.media-video-note-shell--expanded) {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+
+  .message-media .media-file:has(.media-video-note-shell--expanded) {
+    width: 100%;
+  }
+}
+
 .message.message--sticker {
   background: transparent;
   padding: 2px 0;
