@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: http://localhost:* http://127.0.0.1:*; connect-src ipc: http://ipc.localhost https://ipc.localhost">
+<title>Whithin — Фотографии</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:rgba(12,14,18,.72);color:#f5f7fb;font:14px "Segoe UI",sans-serif;user-select:none}
+[hidden]{display:none!important}
+#stage,header,#notice{position:fixed;inset:0}
+#stage{overflow:hidden;touch-action:none}
+img{position:absolute;left:50%;top:50%;transform-origin:center;cursor:zoom-in}
+img.large{cursor:grab}img.large:active{cursor:grabbing}
+header,nav,button,.tools,#notice{display:flex;align-items:center}
+header{bottom:auto;gap:14px;padding:18px 24px 44px;background:linear-gradient(#06080cd9,transparent);pointer-events:none}
+.meta{min-width:0;max-width:38vw}
+#name{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#size{font-size:12px;color:#c1c8d3;margin-top:3px}
+#count{position:absolute;left:50%;transform:translateX(-50%);font-variant-numeric:tabular-nums;padding:7px 14px}
+.tools{margin-left:auto;gap:6px;pointer-events:auto}
+button{color:inherit;justify-content:center;cursor:pointer;background:none;border:0;border-radius:12px;width:40px;height:40px;font:inherit}
+button:hover{background:#ffffff21}button:active{background:#ffffff30}
+button:focus-visible{outline:2px solid #67ddf9}button:disabled{opacity:.32;cursor:default}
+svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+nav,#count,.arrow,.tools{background:#171b22db;border:1px solid #ffffff1a;border-radius:18px;box-shadow:0 6px 24px #0003;backdrop-filter:blur(16px)}
+nav,.arrow,#toast{position:fixed}
+nav{bottom:24px;left:50%;transform:translateX(-50%);gap:3px;padding:5px}
+.tools{padding:4px;border-radius:16px}
+#percent{width:65px;font-weight:600;font-variant-numeric:tabular-nums}
+.divider{height:20px;width:1px;background:#ffffff30;margin:0 5px}
+.arrow{top:50%;transform:translateY(-50%);border-radius:50%;width:46px;height:46px}
+.arrow:hover{background:#39424f}#prev{left:20px}#next{right:20px}
+#notice{justify-content:center;flex-direction:column;gap:15px;color:#cbd2dc}
+#retry,#toast{width:auto;padding:0 18px;background:#27303b}
+#toast{bottom:94px;left:50%;transform:translateX(-50%);padding:10px 18px;border-radius:14px}
+#spinner{width:32px;height:32px;border:3px solid #ffffff21;border-top-color:#6ad7ee;border-radius:50%;animation:spin .85s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.chrome{transition:opacity .18s}
+.idle .chrome,.idle .tools{opacity:0;pointer-events:none}
+.idle,.idle img{cursor:none}
+@media(max-width:600px){header{padding:10px}.meta{max-width:32vw}#count{font-size:12px;padding:5px 8px}#prev{left:6px}#next{right:6px}}
+@media(prefers-reduced-motion:reduce){.chrome{transition:none}}
+</style>
+<body>
+<main id="stage"></main>
+<div id="notice" role="status"><div id="spinner"></div><span id="status"></span><button id="retry" hidden>Повторить</button></div>
+<header class="chrome">
+  <div class="meta"><div id="name"></div><div id="size"></div></div>
+  <div id="count" aria-live="polite"></div>
+  <div class="tools">
+    <button id="save" title="Сохранить как… (Ctrl+S)"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></button>
+    <button id="close" title="Закрыть (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+  </div>
+</header>
+<button id="prev" class="arrow chrome" title="Предыдущее фото (←)"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+<button id="next" class="arrow chrome" title="Следующее фото (→)"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+<nav class="chrome" aria-label="Управление фотографией">
+  <button id="minus" title="Уменьшить (−)"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  <button id="percent" title="Исходный размер (1)">100%</button>
+  <button id="plus" title="Увеличить (+)"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+  <span class="divider"></span>
+  <button id="fit" title="Вписать в экран (0)"><svg viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 9h10v6H7z"/></svg></button>
+  <button id="rotate" title="Повернуть (R)"><svg viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></svg></button>
+</nav>
+<div id="toast" role="status" hidden></div>
+<script>
+const el = id => document.getElementById(id);
+const stage = el('stage');
+let photos, index, image, angle, scale, x, y, drag, idle, timeout, toastTimer;
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const dimensions = () => angle % 180 ? [image.naturalHeight, image.naturalWidth] : [image.naturalWidth, image.naturalHeight];
+function fitted() {
+  const [w,h] = dimensions();
+  return Math.min(innerWidth/w, innerHeight/h, 1);
+}
+function draw() {
+  if (!image?.naturalWidth) return;
+  const [w,h] = dimensions();
+  const dx = Math.max(0, (w*scale-innerWidth)/2);
+  const dy = Math.max(0, (h*scale-innerHeight)/2);
+  x = clamp(x,-dx,dx);
+  y = clamp(y,-dy,dy);
+  image.style.transform = 'translate(-50%,-50%) translate('+x+'px,'+y+'px) rotate('+angle+'deg) scale('+scale+')';
+  image.classList.toggle('large', scale > fitted());
+  el('percent').textContent = Math.max(1,Math.round(scale*100))+'%';
+  el('minus').disabled = scale <= Math.min(.1,fitted());
+  el('plus').disabled = scale >= 12;
+}
+function fit() {
+  if (!image?.naturalWidth) return;
+  scale = fitted();
+  x = y = 0;
+  draw();
+}
+function zoom(target, cx=innerWidth/2, cy=innerHeight/2) {
+  if (!image?.naturalWidth) return;
+  const next = clamp(target, Math.min(.1,fitted()), 12);
+  x += (cx-innerWidth/2-x)*(1-next/scale);
+  y += (cy-innerHeight/2-y)*(1-next/scale);
+  scale = next;
+  draw();
+}
+function wake() {
+  document.body.classList.remove('idle');
+  clearTimeout(idle);
+  idle = setTimeout(() => {
+    if (!drag && el('notice').hidden && !document.querySelector('button:hover,button:focus-visible,nav:hover'))
+      document.body.classList.add('idle');
+  }, 2700);
+}
+function show(i) {
+  if (!photos[i]) return;
+  index = i;
+  const photo = photos[i];
+  clearTimeout(timeout);
+  wake();
+  drag = null;
+  angle = 0;
+  el('name').textContent = photo.name;
+  el('size').textContent = '';
+  el('count').textContent = (i+1)+' из '+photos.length;
+  el('count').hidden = photos.length === 1;
+  el('prev').hidden = !i;
+  el('next').hidden = i === photos.length-1;
+  el('notice').hidden = el('spinner').hidden = false;
+  el('retry').hidden = document.querySelector('nav').hidden = true;
+  el('status').textContent = 'Загрузка фото…';
+  const img = new Image();
+  image = img;
+  img.hidden = true;
+  img.draggable = false;
+  img.alt = photo.name;
+  stage.replaceChildren(img);
+  img.onload = () => {
+    if (image !== img) return;
+    clearTimeout(timeout);
+    el('size').textContent = img.naturalWidth+' × '+img.naturalHeight;
+    el('notice').hidden = true;
+    document.querySelector('nav').hidden = img.hidden = false;
+    fit();
+    wake();
+  };
+  img.onerror = () => {
+    if (image !== img) return;
+    clearTimeout(timeout);
+    el('status').textContent = 'Не удалось загрузить фото';
+    el('spinner').hidden = true;
+    el('retry').hidden = false;
+  };
+  timeout = setTimeout(img.onerror, 25000);
+  img.src = photo.url;
+}
+function toast(text) {
+  clearTimeout(toastTimer);
+  el('toast').textContent = text;
+  el('toast').hidden = false;
+  toastTimer = setTimeout(()=>el('toast').hidden=true,2400);
+}
+const closeViewer = () => window.__TAURI__.window.getCurrentWindow().close();
+el('close').onclick = closeViewer;
+el('save').onclick = async () => {
+  const {url,name} = photos[index];
+  el('save').disabled = true;
+  try {
+    const result = await window.__TAURI__.core.invoke('save_media_file', {payload:{url,fileName:name}});
+    if (!result.canceled) toast('Фото сохранено');
+  } catch { toast('Не удалось сохранить фото'); }
+  finally { el('save').disabled = false; }
+};
+el('prev').onclick = () => show(index-1);
+el('next').onclick = () => show(index+1);
+el('retry').onclick = () => show(index);
+el('plus').onclick = () => zoom(scale*1.25);
+el('minus').onclick = () => zoom(scale/1.25);
+el('percent').onclick = () => zoom(1);
+el('fit').onclick = fit;
+el('rotate').onclick = () => { angle = (angle+90)%360; fit(); };
+stage.onclick = e => { if (e.target === stage) closeViewer(); };
+stage.ondblclick = e => {
+  if (scale > fitted()) fit();
+  else zoom(Math.max(1,fitted()*2),e.clientX,e.clientY);
+};
+stage.onpointerdown = e => {
+  if (e.button || e.target !== image || scale <= fitted()) return;
+  image.setPointerCapture(e.pointerId);
+  drag = {id:e.pointerId,x:e.clientX-x,y:e.clientY-y};
+};
+stage.onpointermove = e => {
+  if (drag?.id !== e.pointerId) return;
+  x = e.clientX-drag.x;
+  y = e.clientY-drag.y;
+  draw();
+};
+stage.onlostpointercapture = () => { drag = null; wake(); };
+window.addEventListener('wheel', e => {
+  e.preventDefault();
+  wake();
+  zoom(scale*Math.exp(-clamp(e.deltaY,-150,150)*.002),e.clientX,e.clientY);
+}, {passive:false});
+window.addEventListener('resize', fit);
+window.addEventListener('pointermove', wake);
+window.addEventListener('keydown', e => {
+  wake();
+  const id = e.ctrlKey && e.code === 'KeyS' ? 'save' :
+    ({Escape:'close',ArrowLeft:'prev',ArrowRight:'next',Equal:'plus',Minus:'minus',
+      NumpadAdd:'plus',NumpadSubtract:'minus',Digit0:'fit',Digit1:'percent',KeyR:'rotate'})[e.code];
+  if (id) { e.preventDefault(); el(id).click(); }
+});
+window.showGallery = data => {
+  photos = data.photos;
+  show(data.index);
+};
+window.showGallery(window.photoGallery);
+</script>
+</body></html>

@@ -97,6 +97,7 @@ import {
   CheckBoxOutlineBlank,
   CheckBox,
   CheckCircleOutlineTwoTone,
+  ArrowDownwardRounded,
   People,
 } from '@mui/icons-material';
 import {
@@ -150,7 +151,30 @@ function resizeMessageComposerTextarea(textarea) {
   textarea.style.overflowY = scrollHeight > MESSAGE_COMPOSER_MAX_HEIGHT_PX ? 'auto' : 'hidden';
 }
 
-const ChatRoom = ({ 
+function JumpToLatest({ containerRef, endRef, onJump }) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const root = containerRef.current;
+    const end = endRef.current;
+    if (!root || !end) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setVisible(!entry.isIntersecting);
+    }, { root, rootMargin: '0px 0px 48px' });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [containerRef, endRef]);
+
+  if (!visible) return null;
+  return (
+    <button type="button" className="chat-jump-latest" onClick={onJump}
+      title="К последнему сообщению" aria-label="К последнему сообщению">
+      <ArrowDownwardRounded />
+    </button>
+  );
+}
+
+const ChatRoom = ({
   chatId, 
   groupName, 
   isServerChat = false, 
@@ -2638,6 +2662,7 @@ const ChatRoom = ({
 
         <div ref={messagesEndRef} />
       </div>
+      <JumpToLatest key={chatId} containerRef={messagesContainerRef} endRef={messagesEndRef} onJump={scrollToBottom} />
       </div>
 
       {contextMenu.visible && contextMenu.type === 'message' && createPortal(

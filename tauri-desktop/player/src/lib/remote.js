@@ -1,6 +1,7 @@
 import { libraryIdFor, useLibrary } from '../store/library';
 import { usePlayer } from '../store/player';
 import { emitTo, listen } from './tauri';
+import { mediaKeys } from './engine';
 
 /**
  * Mirrors playback to the site's titlebar mini player (webview "main") and the floating
@@ -11,6 +12,39 @@ const SITE = { kind: 'Webview', label: 'main' };
 const MINI = { kind: 'WebviewWindow', label: 'mini-player' };
 const MIN_INTERVAL_MS = 250;
 const acknowledged = {};
+let personalQueue = null;
+
+function syncRoom(value) {
+  const player = usePlayer.getState();
+  if (!value?.track) {
+    if (personalQueue && player.source === 'voice-room') {
+      player.halt();
+      usePlayer.setState({ ...personalQueue, roomEnded: false });
+      mediaKeys.setTrack(player.current());
+    }
+    personalQueue = null;
+    return;
+  }
+  const { track, position, playing, volume } = value;
+  if (player.source !== 'voice-room') {
+    const { queue, original, index, source, shuffle, repeat, duration, position, volume } = player;
+    personalQueue = { queue, original, index, source, shuffle, repeat, duration, position, volume, error: null };
+  }
+  if (player.source !== 'voice-room' || player.current()?.id !== track.id) {
+    player.halt();
+    usePlayer.setState({
+      queue: [track], original: [track], index: 0, source: 'voice-room', shuffle: false,
+      repeat: 'off', position, duration: track.durationSeconds, volume, error: null, roomEnded: false,
+    });
+    mediaKeys.setTrack(track);
+    if (playing) player.load(position);
+    return;
+  }
+  if (player.volume !== volume) player.setVolume(volume);
+  if (player.error || player.roomEnded) return;
+  if (!player.buffering && Math.abs(player.position - position) > 1.5) player.seek(position);
+  if (playing !== player.playing) player.togglePlay();
+}
 
 function snapshot() {
   const player = usePlayer.getState();
@@ -33,6 +67,7 @@ function snapshot() {
     shuffle: player.shuffle,
     repeat: player.repeat,
     error: player.error,
+    roomTrackId: player.source === 'voice-room' ? track?.id : null,
     saved: libraryIdFor(useLibrary.getState(), track) !== null,
   };
 }
@@ -53,6 +88,7 @@ function publish() {
 }
 
 const ACTIONS = {
+  roomSync: syncRoom,
   sync: () => {},
   togglePlay: () => usePlayer.getState().togglePlay(),
   next: () => usePlayer.getState().next(),
@@ -78,6 +114,6 @@ export function initRemote() {
       acknowledged[action] = payload.requestId;
     }
     publish();
-  });
+  }).then(() => emitTo(SITE, 'room-player-ready', {}));
   publish();
 }

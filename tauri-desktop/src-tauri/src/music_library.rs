@@ -370,6 +370,28 @@ pub async fn music_auth_from_site(
 }
 
 #[tauri::command]
+pub async fn music_playlists_request(
+    state: tauri::State<'_, Arc<MusicService>>,
+    update: Option<Value>,
+    expected_user: Option<String>,
+) -> Result<Value, String> {
+    let library = &state.library;
+    let _guard = library.lock.lock().await;
+    let mut session = library.session().ok_or("Войдите в аккаунт для синхронизации.")?;
+    if update.is_some() && expected_user.as_deref() != Some(session.user_id.as_str()) {
+        return Err("Аккаунт изменился.".into());
+    }
+    let method = if update.is_some() { reqwest::Method::PUT } else { reqwest::Method::GET };
+    let bytes = library.call(&mut session, method, "/api/music/playlists", update).await
+        .map_err(|error| match error {
+            ApiError::Status(409) => "Плейлисты изменены на другом устройстве.",
+            _ => "Синхронизация плейлистов недоступна.",
+        })?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    Ok(json!({ "userId": session.user_id, "data": data }))
+}
+
+#[tauri::command]
 pub async fn music_library_local(state: tauri::State<'_, Arc<MusicService>>) -> Result<LibraryState, String> {
     Ok(state.library.local_state().await)
 }
@@ -377,6 +399,29 @@ pub async fn music_library_local(state: tauri::State<'_, Arc<MusicService>>) -> 
 #[tauri::command]
 pub async fn music_library_sync(state: tauri::State<'_, Arc<MusicService>>) -> Result<LibraryState, String> {
     Ok(state.library.sync().await)
+}
+
+#[tauri::command]
+pub async fn music_library_import(
+    state: tauri::State<'_, Arc<MusicService>>,
+    tracks: Vec<LibraryTrack>,
+) -> Result<LibraryState, String> {
+    let service = &state.library;
+    {
+        let _guard = service.lock.lock().await;
+        let mut library = service.local();
+        for track in tracks.into_iter().rev() {
+            if library.tracks.iter().any(|t| t.video_id == track.video_id) {
+                continue;
+            }
+            let op = PendingOp { add: true, track };
+            apply(&mut library.tracks, &op);
+            library.pending.retain(|p| p.track.video_id != op.track.video_id);
+            library.pending.push(op);
+        }
+        service.write_file(LIBRARY_FILE, &library);
+    }
+    Ok(service.sync().await)
 }
 
 #[tauri::command]

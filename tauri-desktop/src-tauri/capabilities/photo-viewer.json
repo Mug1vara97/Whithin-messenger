@@ -1,0 +1,6 @@
+{
+  "identifier": "photo-viewer",
+  "windows": ["photo-viewer"],
+  "remote": { "urls": ["http://whithin-asset.localhost/photo-viewer.html", "https://whithin-asset.localhost/photo-viewer.html"] },
+  "permissions": ["core:window:allow-close"]
+}

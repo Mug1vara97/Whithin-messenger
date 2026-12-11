@@ -22,6 +22,7 @@ import { memberListPanelWidthStorage } from '../../../shared/lib/utils/memberLis
 import { useMemberListPanelOpen } from '../../../shared/lib/hooks/useMemberListPanelOpen';
 import { useServerMemberListSidebar } from '../../../shared/lib/hooks/useServerMemberListSidebar';
 import './VoiceCallView.css';
+import RoomMusic from './RoomMusic';
 
 
 const VoiceCallView = ({
@@ -329,6 +330,9 @@ const VoiceCallView = ({
         </div>
         {serverId && (
           <div className="header-actions">
+            {isInCall && isSameVoiceChannel(currentRoomId, channelId) && window.__TAURI__?.event && (
+              <RoomMusic />
+            )}
             <button
               type="button"
               className={`member-list-toggle ${showMembersSidebar ? 'active' : ''}`}

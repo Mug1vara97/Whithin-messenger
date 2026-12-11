@@ -1,6 +1,6 @@
 [package]
 name = "whithin-tauri"
-version = "0.2.35"
+version = "0.2.37"
 description = "Whithin desktop (Tauri)"
 authors = ["Whithin"]
 edition = "2021"
@@ -53,12 +53,14 @@ webview2-com = "0.38"
 windows-capture = "2"
 windows = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
   "Win32_Storage_Xps",
   "Win32_Security",
   "Win32_System_Threading",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_RemoteDesktop",
+  "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse",
 ] }

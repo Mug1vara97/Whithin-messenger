@@ -7,6 +7,7 @@ const fs = require('fs');
 const https = require('https');
 const { Server } = require('socket.io');
 const dotenv = require('dotenv');
+const { attachRoomMusic, leaveMusic } = require('./roomMusic');
 
 dotenv.config();
 
@@ -172,6 +173,7 @@ function evictUserPeersFromRoom(room, userId, exceptSocketId, options = {}) {
     for (const staleSocketId of staleSocketIds) {
         const stalePeer = room.peers.get(staleSocketId);
         room.peers.delete(staleSocketId);
+        leaveMusic(room, staleSocketId);
         peers.delete(staleSocketId);
 
         if (emitLeftEvent && stalePeer?.userId) {
@@ -269,6 +271,7 @@ async function generateToken(roomName, participantName, identity) {
 }
 
 io.on('connection', async (socket) => {
+    attachRoomMusic(socket, rooms);
     console.log('Client connected:', socket.id);
 
     // Handle voice activity
@@ -465,6 +468,8 @@ io.on('connection', async (socket) => {
                 name: peer.name
             });
             peers.set(socket.id, peer);
+            const previousRoom = rooms.get(socket.data.roomId);
+            if (previousRoom && previousRoom !== room) leaveMusic(previousRoom, socket.id);
             room.peers.set(socket.id, peer);
 
             // Store room ID in socket data
@@ -852,6 +857,7 @@ io.on('connection', async (socket) => {
                 const peerToRemove = Array.from(room.peers.values()).find(p => p.userId === userId);
                 if (peerToRemove) {
                     room.peers.delete(peerToRemove.id);
+                    leaveMusic(room, peerToRemove.id);
                     peers.delete(peerToRemove.id);
                     console.log(`User ${userId} removed from room ${channelId}`);
                 } else {
@@ -1030,6 +1036,7 @@ io.on('connection', async (socket) => {
         
         // Удаляем пользователя из исходного канала
         sourceRoom.peers.delete(peerToMove.id);
+        leaveMusic(sourceRoom, peerToMove.id);
         peers.delete(peerToMove.id);
         
         // Обновляем состояние пользователя
@@ -1157,6 +1164,7 @@ io.on('connection', async (socket) => {
         
         // Удаляем peer из комнаты
         room.peers.delete(socket.id);
+        leaveMusic(room, socket.id);
         peers.delete(socket.id);
         socket.data.roomId = null;
         console.log(`Peer ${socket.id} removed from room ${actualRoomId}`);
@@ -1213,6 +1221,7 @@ io.on('connection', async (socket) => {
             if (room) {
                 // Удаляем peer из комнаты
                 room.peers.delete(socket.id);
+                leaveMusic(room, socket.id);
                 console.log(`Peer ${socket.id} removed from room ${roomId}`);
                 
                 // Если комната пустая, удаляем её и уведомляем всех клиентов

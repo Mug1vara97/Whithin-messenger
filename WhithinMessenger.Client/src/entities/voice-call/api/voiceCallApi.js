@@ -1,4 +1,5 @@
 import { io } from 'socket.io-client';
+import { leaveRoomMusic } from './roomMusic';
 import {
   AudioPresets,
   LocalAudioTrack,
@@ -537,6 +538,7 @@ class VoiceCallApi {
 
     // Регистрируем базовые обработчики сразу
     this.socket.on('disconnect', (reason) => {
+      leaveRoomMusic();
       console.log('Disconnected from voice server:', reason);
       this.isConnected = false;
       this.joinedSocketId = null;
@@ -700,6 +702,7 @@ class VoiceCallApi {
   }
 
   async disconnect() {
+    leaveRoomMusic();
     this.joinedSocketId = null;
 
     if (this.room) {
@@ -719,6 +722,7 @@ class VoiceCallApi {
 
   // Выход из комнаты без закрытия соединения (для быстрого переключения между каналами)
   async leaveRoom() {
+    leaveRoomMusic();
     const previousRoomId = this.roomId;
     this.joinedSocketId = null;
     this.roomId = null;
@@ -858,6 +862,7 @@ class VoiceCallApi {
     });
     room.on(RoomEvent.Disconnected, (reason) => {
       if (this.room !== room || isIntentionalLiveKitDisconnect(reason)) return;
+      leaveRoomMusic();
       const roomId = this.roomId;
       this.room = null;
       this.emit('roomDisconnected', { reason, roomId });

@@ -13,6 +13,7 @@ mod shortcuts;
 mod soundcloud;
 mod local_music;
 mod mini_player;
+mod photo_viewer;
 mod updater;
 mod desktop_activity;
 mod yt_net;
@@ -92,6 +93,7 @@ fn serve_embedded_asset(request: tauri::http::Request<Vec<u8>>) -> tauri::http::
         "" | "shell.html" => (load_asset_html("shell.html"), "text/html; charset=utf-8"),
         "music.html" => (load_asset_html("music.html"), "text/html; charset=utf-8"),
         "mini-player.html" => (load_asset_html("mini-player.html"), "text/html; charset=utf-8"),
+        "photo-viewer.html" => (load_asset_html("photo-viewer.html"), "text/html; charset=utf-8"),
         "screen-picker.html" => (load_screen_picker_html(), "text/html; charset=utf-8"),
         "notification-host.html" => (load_asset_html("notification-host.html"), "text/html; charset=utf-8"),
         "call-overlay-host.html" => (load_asset_html("call-overlay-host.html"), "text/html; charset=utf-8"),
@@ -167,6 +169,7 @@ fn load_asset_html(file_name: &str) -> Vec<u8> {
         "shell.html" => include_str!("../assets/shell.html").as_bytes().to_vec(),
         "music.html" => include_str!("../assets/music.html").as_bytes().to_vec(),
         "mini-player.html" => include_str!("../assets/mini-player.html").as_bytes().to_vec(),
+        "photo-viewer.html" => include_bytes!("../assets/photo-viewer.html").to_vec(),
         "titlebar-player.js" => include_str!("../assets/titlebar-player.js").as_bytes().to_vec(),
         "boot-loader.js" => include_str!("../assets/boot-loader.js").as_bytes().to_vec(),
         "screen-picker.html" => include_str!("../assets/screen-picker.html")
@@ -716,6 +719,7 @@ pub fn run() {
             music::music_search,
             music::music_search_more,
             music::music_prepare,
+            music::music_probe_track,
             music::music_search_artists,
             music::music_artist,
             music::music_album,
@@ -731,9 +735,14 @@ pub fn run() {
             local_music::music_download,
             local_music::music_download_delete,
             music_library::music_library_sync,
+            music_library::music_library_import,
+            music_library::music_playlists_request,
             music_library::music_library_toggle,
             music_window::music_show,
+            music_window::music_prepare_window,
             mini_player::mini_player_show,
+            photo_viewer::open_photo_viewer,
+            mini_player::mini_player_set_expanded,
             mini_player::mini_player_open_full,
             music_window::music_set_theme,
             music_window::music_get_theme,
@@ -803,6 +812,7 @@ pub fn run() {
                     .background_color(boot_color)
                     .initialization_script(boot_loader)
                     .initialization_script(bridge)
+                    .initialization_script(include_str!("../assets/photo-bridge.js"))
                     .initialization_script(titlebar_player)
                     .build()?;
 

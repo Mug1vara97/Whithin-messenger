@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Icon } from './Icon';
 import { PlayButton } from './PlayButton';
+import { PlaylistShelf } from './Playlists';
 import { TrackTable } from './TrackTable';
 import { formatTotal, pluralTracks } from '../lib/format';
 import { useLibrary } from '../store/library';
@@ -46,13 +47,12 @@ export function LibraryView({ onSearch }) {
 
   return (
     <div className="view">
-      <header className="hero">
-        <div className="hero__art">
-          <Icon name="note" size={84} />
+      <header className="library-header">
+        <div className="library-header__art">
+          <Icon name="note" size={48} />
         </div>
-        <div className="hero__info">
-          <span className="hero__kind">Плейлист</span>
-          <h1 className="hero__title">Моя музыка</h1>
+        <div className="library-header__info">
+          <h1 className="library-header__title">Моя музыка</h1>
           <span className="hero__meta">
             {username && <strong>{username}</strong>}
             {username && ' · '}
@@ -65,23 +65,25 @@ export function LibraryView({ onSearch }) {
       </header>
 
       <div className="view__body">
-        <div className="action-bar">
-          <PlayButton playing={isActive && playing} onClick={onPlay} />
+        <PlaylistShelf />
+        <div className="action-bar library-controls">
+          <PlayButton playing={isActive && playing} onClick={onPlay} size={40} />
           <button
             type="button"
-            className={`icon-btn icon-btn--lg${shuffle ? ' icon-btn--on' : ''}`}
+            className={`icon-btn${shuffle ? ' icon-btn--on' : ''}`}
             onClick={toggleShuffle}
             title="Перемешать"
           >
-            <Icon name="shuffle" size={28} />
+            <Icon name="shuffle" size={20} />
           </button>
           <button
             type="button"
-            className="pill-btn pill-btn--ghost"
+            className="icon-btn"
             onClick={openLocalFolder}
+            aria-label="Открыть папку с файлами"
             title={localFolder ? `Положите сюда свои mp3, m4a, flac, ogg или wav: ${localFolder}` : 'Папка для своих файлов'}
           >
-            Открыть папку с файлами
+            <Icon name="folder" size={20} />
           </button>
           {bulk ? (
             <button type="button" className="pill-btn pill-btn--ghost" onClick={stopDownloadAll} title="Остановить скачивание">
@@ -92,11 +94,12 @@ export function LibraryView({ onSearch }) {
             savedCount < accountTracks.length && (
               <button
                 type="button"
-                className="pill-btn pill-btn--ghost"
+                className="icon-btn"
                 onClick={downloadAll}
-                title="Скачать все треки аккаунта на компьютер, чтобы они играли без интернета"
+                aria-label="Скачать все треки"
+                title={`Скачать все треки (${accountTracks.length - savedCount})`}
               >
-                Скачать все ({accountTracks.length - savedCount})
+                <Icon name="download" size={20} />
               </button>
             )
           )}

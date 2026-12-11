@@ -5,16 +5,20 @@ import { HomeView } from './components/HomeView';
 import { Icon } from './components/Icon';
 import { LibraryView } from './components/LibraryView';
 import { NowPlayingBar } from './components/NowPlayingBar';
+import { PlaylistView } from './components/Playlists';
 import { QueuePanel } from './components/QueuePanel';
 import { Sidebar } from './components/Sidebar';
 import { listen } from './lib/tauri';
 import { useLibrary } from './store/library';
 import { useNav } from './store/nav';
 import { usePlayer } from './store/player';
+import { usePlaylists } from './store/playlists';
 import { useSearch } from './store/search';
 
 function Page({ page, scrollRef }) {
   switch (page.name) {
+    case 'playlist':
+      return <PlaylistView key={page.id} id={page.id} />;
     case 'library':
       return <LibraryView onSearch={() => useNav.getState().root('home')} />;
     case 'artist':
@@ -37,7 +41,12 @@ export function App() {
     const library = useLibrary.getState();
     library.load();
     listen('music-library-changed', () => useLibrary.getState().sync());
-    const onFocus = () => useLibrary.getState().syncIfStale();
+    const onFocus = () => {
+      useLibrary.getState().syncIfStale();
+      void usePlaylists.getState().sync();
+    };
+    const playlistTimer = window.setInterval(() => void usePlaylists.getState().sync(), 30_000);
+    void usePlaylists.getState().sync();
     const onKey = (e) => {
       const typing = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement.type !== 'range';
       if (e.code === 'Space' && !typing) {
@@ -53,6 +62,7 @@ export function App() {
     document.addEventListener('keydown', onKey);
     document.addEventListener('mouseup', onMouse);
     return () => {
+      window.clearInterval(playlistTimer);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('mouseup', onMouse);
