@@ -1,12 +1,54 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Popover } from '@mui/material';
 import { Add, Close, MusicNote, Pause, PlayArrow, SkipNext, SmartToy } from '@mui/icons-material';
-import { voiceCallApi } from '../../../entities/voice-call/api/voiceCallApi';
-import { useCallStore } from '../../../shared/lib/stores/callStore';
 import {
-  changeRoomVolume, joinRoomMusic, leaveRoomMusic, musicCommand, useRoomMusic,
+  changeRoomVolume, musicCommand, useRoomMusic,
 } from '../../../entities/voice-call/api/roomMusic';
 import './RoomMusic.css';
+
+const WAVEFORM_BARS = 32;
+
+export function RoomMusicBackdrop() {
+  const state = useRoomMusic(store => store.state);
+  const trackId = state?.queue[0]?.id;
+  const playing = Boolean(state?.playing);
+  const bars = useRef(null);
+
+  useEffect(() => {
+    const node = bars.current;
+    const events = window.__TAURI__?.event;
+    if (!node || !events || !playing || !trackId || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let active = true;
+    let resetTimer;
+    const reset = () => {
+      for (const bar of node.children) bar.style.removeProperty('--amplitude');
+    };
+    const listener = events.listen('room-music-waveform', ({ payload }) => {
+      if (!active || payload?.trackId !== trackId || !Array.isArray(payload.levels)) return;
+      for (const [index, bar] of Array.from(node.children).entries()) {
+        const rms = Math.min(1, Math.max(0, Number(payload.levels[index]) || 0));
+        bar.style.setProperty('--amplitude', String(Math.min(1, Math.sqrt(rms) * 1.4)));
+      }
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(reset, 320);
+    });
+    listener.catch(() => {});
+    return () => {
+      active = false;
+      clearTimeout(resetTimer);
+      reset();
+      listener.then(unlisten => unlisten()).catch(() => {});
+    };
+  }, [playing, trackId]);
+
+  return (
+    <div className="room-dj-backdrop" aria-hidden="true">
+      <div className="room-dj-wave" ref={bars}>
+        {Array.from({ length: WAVEFORM_BARS }, (_, index) => <span key={index} />)}
+      </div>
+    </div>
+  );
+}
 
 function Track({ track, children }) {
   const seconds = track.durationSeconds;
@@ -65,15 +107,22 @@ function Search() {
   );
 }
 
-export default function RoomMusic() {
+export default function RoomMusic({ tile = false }) {
   const [anchor, setAnchor] = useState(null);
   const { state, volume, joining, error, playbackError } = useRoomMusic();
   const [current, ...upcoming] = state?.queue || [];
   return (
     <>
-      <button type="button" className={'member-list-toggle' + (state ? ' active' : '')}
+      <button type="button" className={tile ? 'room-music-tile-button' : 'member-list-toggle' + (state ? ' active' : '')}
         title="Музыкальный бот Whithin" aria-expanded={!!anchor} onClick={e => setAnchor(e.currentTarget)}>
-        <MusicNote fontSize="small" />
+        {tile ? <>
+          <span className="room-music-record" aria-hidden="true"><MusicNote /></span>
+          <span className="room-music-tile-info">
+            <small>Whithin DJ</small>
+            <strong>{current?.title || 'Очередь пуста'}</strong>
+            {current && <small>{state.playing ? current.artist || 'Сейчас играет' : 'На паузе'}</small>}
+          </span>
+        </> : <MusicNote fontSize="small" />}
       </button>
       <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
@@ -81,40 +130,39 @@ export default function RoomMusic() {
         <section className="room-music" aria-label="Музыка канала">
           <div className="room-music-row">
             <SmartToy /><strong>Whithin DJ</strong>
-            {state && <small>Слушают · {state.listeners}</small>}
             <button title="Закрыть" onClick={() => setAnchor(null)}><Close /></button>
           </div>
           {error && <small role="alert">{error}</small>}
           {playbackError && <small role="alert">{playbackError}</small>}
           {!state ? (
-            <button disabled={joining} onClick={() => joinRoomMusic(voiceCallApi, useCallStore)}>
-              {joining ? 'Подключение…' : 'Слушать вместе с ботом'}
+            <button disabled={joining} onClick={() => musicCommand('join')}>
+              {joining ? 'Включаем…' : 'Включить бота для всех'}
             </button>
           ) : (
             <>
               {current ? (
                 <>
-                  <small>{state.playing ? 'Сейчас играет' : 'Пауза'} · Решает большинство слушателей</small>
+                  <small>{state.playing ? 'Сейчас играет' : 'Пауза'}</small>
                   <Track track={current} />
-                  <div className="room-music-votes">
-                    <button aria-pressed={state.votedToggle}
-                      onClick={() => musicCommand(state.playing ? 'pause' : 'play', { id: current.id, vote: !state.votedToggle })}>
+                  <div className="room-music-controls">
+                    <button onClick={() => musicCommand(state.playing ? 'pause' : 'play', { id: current.id })}>
                       {state.playing ? <Pause /> : <PlayArrow />}
-                      {state.playing ? 'Пауза' : 'Играть'} {state.toggleVotes}/{state.majority}
+                      {state.playing ? 'Пауза' : 'Продолжить'}
                     </button>
-                    <button aria-pressed={state.votedSkip}
-                      onClick={() => musicCommand('skip', { id: current.id, vote: !state.votedSkip })}>
-                      <SkipNext /> Пропуск {state.skipVotes}/{state.majority}
+                    <button onClick={() => musicCommand('skip', { id: current.id })}>
+                      <SkipNext /> Пропустить
                     </button>
                   </div>
                 </>
-              ) : <small>Добавьте трек. Бот включит его для всех слушателей.</small>}
+              ) : <small>Добавьте трек в общую очередь.</small>}
+              {window.__TAURI__?.event ? <>
               <label>Моя громкость
                 <input type="range" min="0" max="100" value={Math.round(volume * 100)}
                   onChange={event => changeRoomVolume(Number(event.target.value) / 100)} />
                 {Math.round(volume * 100)}%
               </label>
               <Search />
+              </> : <small>Поиск и воспроизведение доступны в Whithin Desktop (Tauri).</small>}
               <strong>Далее · {upcoming.length}</strong>
               <div className="room-music-results">
                 {upcoming.map(track => (
@@ -125,7 +173,7 @@ export default function RoomMusic() {
                   </Track>
                 ))}
               </div>
-              <button onClick={leaveRoomMusic}>Перестать слушать</button>
+              <button onClick={() => musicCommand('stop')}>Выключить бота для всех</button>
             </>
           )}
         </section>

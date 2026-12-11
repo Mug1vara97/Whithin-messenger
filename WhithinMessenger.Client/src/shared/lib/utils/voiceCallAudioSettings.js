@@ -2,6 +2,14 @@ import { volumeStorage } from './volumeStorage';
 import { applyCallMasterOutputGain } from './callAudioMasterBus';
 import { applyVoiceActivationTransmissionFromDetector } from './voiceActivationTransmission';
 
+export function readNoiseSuppressionEnabled() {
+  try {
+    return localStorage.getItem('noiseSuppression') !== 'false';
+  } catch {
+    return true;
+  }
+}
+
 const MIC_THRESHOLD_MIN = 0;
 const MIC_THRESHOLD_MAX = 200;
 /** Input gain at 100% mic volume — reference for threshold compensation. */
@@ -44,8 +52,7 @@ export function micThresholdToNoiseGateOpenDb(threshold) {
 export function getAudioInputMediaConstraints(extra = {}, options = {}) {
   const { strictDevice = true, minimal = false } = options;
   const settings = volumeStorage.getSettings();
-  const savedNoiseSuppression = localStorage.getItem('noiseSuppression');
-  const wantsNoiseSuppression = savedNoiseSuppression ? JSON.parse(savedNoiseSuppression) : false;
+  const wantsNoiseSuppression = readNoiseSuppressionEnabled();
   const echoOn = !minimal && settings.echoCancellation !== false;
   const agcOn = !minimal && settings.autoGainControl !== false;
 

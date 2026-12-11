@@ -4,7 +4,7 @@ import { useAuthContext } from '../../../lib/contexts/AuthContext';
 import { buildMediaUrl } from '../../../lib/utils/urlHelpers';
 import StickerMessage from '../StickerMessage/StickerMessage';
 import EmojiPicker from '../EmojiPicker/EmojiPicker';
-import { Add, Close, History, UploadFile } from '@mui/icons-material';
+import { Add, Close, UploadFile } from '@mui/icons-material';
 import './StickerPicker.css';
 
 const LONG_PRESS_MS = 450;
@@ -32,6 +32,18 @@ const isPackOwnedByUser = (pack, currentUserId) => {
   if (!pack?.createdByUserId || !currentUserId) return false;
   return String(pack.createdByUserId) === String(currentUserId);
 };
+
+function PackCover({ pack }) {
+  const image = pack.coverImagePath || pack.stickers.find(sticker => sticker.contentType.startsWith('image/'))?.filePath;
+  const [failedImage, setFailedImage] = useState(null);
+  if (!image || image === failedImage) {
+    return <span aria-hidden="true">{Array.from(pack.title.trim())[0] || '•'}</span>;
+  }
+  return (
+    <img className="sticker-picker__pack-cover" src={buildMediaUrl(image)}
+      loading="lazy" alt="" onError={() => setFailedImage(image)} />
+  );
+}
 
 const StickerPicker = ({
   open,
@@ -63,6 +75,7 @@ const StickerPicker = ({
   const addStickerInputRef = useRef(null);
   const uploadZipInputRef = useRef(null);
   const gridWrapRef = useRef(null);
+  const activePackButtonRef = useRef(null);
   const packSectionRefs = useRef(new Map());
   const scrollToPackRef = useRef(null);
 
@@ -262,6 +275,19 @@ const StickerPicker = ({
   const isEmojiTab = mainTab === MAIN_TAB.EMOJI;
   const activePackId = selectedPackId;
 
+  useEffect(() => {
+    if (!open || isEmojiTab) return;
+    const button = activePackButtonRef.current;
+    if (!button) return;
+    const rail = button.parentElement;
+    const bounds = rail.getBoundingClientRect();
+    const item = button.getBoundingClientRect();
+    const start = rail.firstElementChild.getBoundingClientRect().right + 6;
+    if (item.left < start || item.right > bounds.right) {
+      rail.scrollLeft += item.left + item.width / 2 - (start + bounds.right) / 2;
+    }
+  }, [activePackId, open, isEmojiTab, isLoading]);
+
   const selectedPack = useMemo(
     () => packs.find((pack) => pack.id === activePackId) ?? null,
     [packs, activePackId],
@@ -335,8 +361,15 @@ const StickerPicker = ({
       return undefined;
     }
 
+    const atEnd = () => root.scrollTop > 0 && root.scrollHeight - root.clientHeight - root.scrollTop <= 1;
+    const selectLastPack = () => {
+      if (!atEnd()) return;
+      scrollToPackRef.current = null;
+      setSelectedPackId(packs[packs.length - 1].id);
+    };
     const observer = new IntersectionObserver(
       (entries) => {
+        if (atEnd()) return;
         if (scrollToPackRef.current) {
           const pending = scrollToPackRef.current;
           const target = packSectionRefs.current.get(pending);
@@ -363,8 +396,12 @@ const StickerPicker = ({
     );
 
     packSectionRefs.current.forEach((section) => observer.observe(section));
+    root.addEventListener('scroll', selectLastPack, { passive: true });
 
-    return () => observer.disconnect();
+    return () => {
+      root.removeEventListener('scroll', selectLastPack);
+      observer.disconnect();
+    };
   }, [open, isEmojiTab, packs]);
 
   if (!open) {
@@ -525,22 +562,19 @@ const StickerPicker = ({
             <Add fontSize="small" />
           </button>
           {packs.map((pack) => {
-            const coverUrl = pack.coverImagePath ? buildMediaUrl(pack.coverImagePath) : null;
             const isSelected = String(pack.id) === String(activePackId);
             return (
               <button
                 key={pack.id}
                 type="button"
                 className={`sticker-picker__pack-btn ${isSelected ? 'is-selected' : ''}`}
+                ref={isSelected ? activePackButtonRef : null}
                 onClick={() => scrollToPack(pack.id)}
                 title={pack.title}
                 aria-label={pack.title}
+                aria-pressed={isSelected}
               >
-                {coverUrl ? (
-                  <img src={coverUrl} alt="" className="sticker-picker__pack-cover" />
-                ) : (
-                  <History fontSize="small" />
-                )}
+                <PackCover pack={pack} />
               </button>
             );
           })}
@@ -559,7 +593,7 @@ const StickerPicker = ({
           <div className="sticker-catalog" onClick={(e) => e.stopPropagation()}>
             <div className="sticker-catalog__header">
               <h3>Стикерпаки</h3>
-              <button type="button" onClick={() => setIsCatalogOpen(false)}>
+              <button type="button" aria-label="Закрыть каталог" onClick={() => setIsCatalogOpen(false)}>
                 <Close fontSize="small" />
               </button>
             </div>
@@ -614,9 +648,12 @@ const StickerPicker = ({
               ) : (
                 availablePacks.map((pack) => (
                   <div key={pack.id} className="sticker-catalog__item">
+                    <div className="sticker-catalog__cover" aria-hidden="true">
+                      <PackCover pack={pack} />
+                    </div>
                     <div className="sticker-catalog__info">
-                      <strong>{pack.title}</strong>
-                      <span>{pack.stickers.length} стикеров</span>
+                      <strong title={pack.title}>{pack.title}</strong>
+                      <span>Стикеров · {pack.stickers.length}</span>
                     </div>
                     <button
                       type="button"

@@ -1,7 +1,7 @@
 import { libraryIdFor, useLibrary } from '../store/library';
 import { usePlayer } from '../store/player';
 import { emitTo, listen } from './tauri';
-import { mediaKeys } from './engine';
+import { engine, mediaKeys } from './engine';
 
 /**
  * Mirrors playback to the site's titlebar mini player (webview "main") and the floating
@@ -102,6 +102,13 @@ const ACTIONS = {
 };
 
 export function initRemote() {
+  engine.subscribe(event => {
+    if (event.event !== 'waveform') return;
+    const player = usePlayer.getState();
+    if (player.source === 'voice-room' && player.playing) {
+      emitTo(SITE, 'room-music-waveform', { trackId: player.current()?.id, levels: event.levels });
+    }
+  });
   usePlayer.subscribe(publish);
   useLibrary.subscribe((state, previous) => state.ids !== previous.ids && publish());
   listen('music-remote', (payload) => {

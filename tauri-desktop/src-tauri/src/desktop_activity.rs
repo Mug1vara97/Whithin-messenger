@@ -1,36 +1,16 @@
 use serde::Serialize;
 
-#[cfg(windows)]
-mod installed_games;
-
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopActivity {
     name: String,
     kind: &'static str,
+    application_id: Option<String>,
+    icon_hash: Option<String>,
 }
 
 #[cfg(windows)]
-const GAMES: &[(&str, &str)] = &[
-    ("cs2.exe", "Counter-Strike 2"),
-    ("dota2.exe", "Dota 2"),
-    ("valorant-win64-shipping.exe", "VALORANT"),
-    ("fortniteclient-win64-shipping.exe", "Fortnite"),
-    ("league of legends.exe", "League of Legends"),
-    ("overwatch.exe", "Overwatch"),
-    ("rocketleague.exe", "Rocket League"),
-    ("r5apex.exe", "Apex Legends"),
-    ("deadbydaylight-win64-shipping.exe", "Dead by Daylight"),
-    ("rainbowsix.exe", "Rainbow Six Siege"),
-    ("terraria.exe", "Terraria"),
-    ("stardew valley.exe", "Stardew Valley"),
-    ("factorio.exe", "Factorio"),
-    ("robloxplayerbeta.exe", "Roblox"),
-    ("minecraft.windows.exe", "Minecraft for Windows"),
-    ("eldenring.exe", "Elden Ring"),
-    ("cyberpunk2077.exe", "Cyberpunk 2077"),
-    ("bg3.exe", "Baldur’s Gate 3"),
-    ("bg3_dx11.exe", "Baldur’s Gate 3"),
-];
+mod discord_catalog;
 
 #[cfg(windows)]
 const APPS: &[(&str, &str)] = &[
@@ -104,9 +84,7 @@ fn window_processes() -> std::collections::HashSet<u32> {
 }
 
 #[cfg(windows)]
-fn detect_activity() -> Result<Option<DesktopActivity>, String> {
-    use std::path::PathBuf;
-    use std::sync::Mutex;
+fn detect_activity(catalog: &discord_catalog::Catalog) -> Result<Option<DesktopActivity>, String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -115,111 +93,51 @@ fn detect_activity() -> Result<Option<DesktopActivity>, String> {
     use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-    static LAST_INSTALLED_GAME: Mutex<Option<(u32, PathBuf, DesktopActivity)>> = Mutex::new(None);
-
     unsafe {
+        let own_pid = std::process::id();
+        let mut own_session = 0;
+        ProcessIdToSessionId(own_pid, &mut own_session).map_err(|e| e.to_string())?;
         let mut foreground_pid = 0;
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut foreground_pid));
-        let mut own_session = 0;
-        ProcessIdToSessionId(std::process::id(), &mut own_session).map_err(|e| e.to_string())?;
-
-        let mut last_game = LAST_INSTALLED_GAME.lock().map_err(|e| e.to_string())?;
-        if foreground_pid != 0 && foreground_pid != std::process::id() {
-            if let Some(path) = process_image(foreground_pid) {
-                if let Some(name) = installed_games::identify(&path) {
-                    let game = DesktopActivity { name, kind: "game" };
-                    *last_game = Some((foreground_pid, path, game.clone()));
-                    return Ok(Some(game));
-                }
-            }
-        }
-        if last_game
-            .as_ref()
-            .is_some_and(|(pid, path, _)| process_image(*pid).as_ref() != Some(path))
-        {
-            *last_game = None;
-        }
-        let snapshot =
-            CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| e.to_string())?;
+        let visible = window_processes();
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|e| e.to_string())?;
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         let mut next = Process32FirstW(snapshot, &mut entry).is_ok();
-        let game_window_pids = window_processes();
         let mut foreground = None;
-        let mut background_games = last_game
-            .as_ref()
-            .map(|(_, _, game)| vec![game.name.clone()])
-            .unwrap_or_default();
+        let mut games = std::collections::HashMap::new();
         while next {
-            let len = entry
-                .szExeFile
-                .iter()
-                .position(|c| *c == 0)
-                .unwrap_or(entry.szExeFile.len());
-            let executable = String::from_utf16_lossy(&entry.szExeFile[..len]);
-            if let Some((_, name)) = GAMES
-                .iter()
-                .find(|(file, _)| file.eq_ignore_ascii_case(&executable))
-            {
-                if entry.th32ProcessID == foreground_pid {
-                    foreground = Some(DesktopActivity {
-                        name: (*name).into(),
-                        kind: "game",
-                    });
-                    break;
-                }
+            let pid = entry.th32ProcessID;
+            if pid != own_pid && (pid == foreground_pid || visible.contains(&pid)) {
                 let mut session = 0;
-                if ProcessIdToSessionId(entry.th32ProcessID, &mut session).is_ok()
-                    && session == own_session
-                    && !background_games.iter().any(|game| game.as_str() == *name)
-                {
-                    background_games.push((*name).into());
-                }
-            } else if entry.th32ProcessID == foreground_pid {
-                foreground = APPS
-                    .iter()
-                    .find(|(file, _)| file.eq_ignore_ascii_case(&executable))
-                    .map(|(_, name)| DesktopActivity {
-                        name: (*name).into(),
-                        kind: "app",
-                    });
-                if foreground.is_some() {
-                    break;
-                }
-            } else if entry.th32ProcessID != std::process::id()
-                && game_window_pids.contains(&entry.th32ProcessID)
-            {
-                // A minimized game can still own a visible window. Apps are only
-                // considered in the foreground, and multiple game windows may
-                // resolve to the same title.
-                if let Some(name) = process_image(entry.th32ProcessID)
-                    .as_deref()
-                    .and_then(installed_games::identify)
-                {
-                    if !background_games.contains(&name) {
-                        background_games.push(name);
+                if ProcessIdToSessionId(pid, &mut session).is_ok() && session == own_session {
+                    let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+                    let executable = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+                    let game = catalog.identify(&executable, || process_image(pid));
+                    if pid == foreground_pid {
+                        foreground = game.or_else(|| APPS.iter().find(|(file, _)| *file == executable).map(|(_, name)| DesktopActivity {
+                            name: (*name).into(),
+                            kind: "app",
+                            application_id: None,
+                            icon_hash: None,
+                        }));
+                        if foreground.is_some() {
+                            break;
+                        }
+                    } else if let Some(game) = game {
+                        games.insert(game.application_id.clone(), game);
                     }
                 }
             }
             next = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
-        // Avoid showing an arbitrary game when several are open in the background.
-        Ok(foreground.or_else(|| match background_games.as_slice() {
-            [name] => Some(DesktopActivity {
-                name: name.clone(),
-                kind: "game",
-            }),
-            _ => None,
+        Ok(foreground.or_else(|| {
+            if games.len() == 1 { games.into_values().next() } else { None }
         }))
     }
-}
-
-#[cfg(not(windows))]
-fn detect_activity() -> Result<Option<DesktopActivity>, String> {
-    Ok(None)
 }
 
 #[tauri::command]
@@ -229,7 +147,13 @@ pub(crate) async fn current_desktop_activity(
     if webview.label() != "main" {
         return Err("Desktop activity is only available in the main client".into());
     }
-    tauri::async_runtime::spawn_blocking(detect_activity)
-        .await
-        .map_err(|error| error.to_string())?
+    #[cfg(windows)]
+    {
+        let catalog = discord_catalog::get().await;
+        tauri::async_runtime::spawn_blocking(move || detect_activity(&catalog))
+            .await
+            .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(windows))]
+    Ok(None)
 }

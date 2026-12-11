@@ -10,7 +10,7 @@
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,72 @@ fn host_of(url: &str) -> Option<String> {
     url::Url::parse(url).ok()?.host_str().map(str::to_string)
 }
 const TICK: Duration = Duration::from_millis(250);
+const WAVEFORM_INTERVAL: Duration = Duration::from_millis(80);
+const WAVEFORM_BARS: usize = 32;
+
+#[derive(Default)]
+struct Waveform {
+    bars: [AtomicU32; WAVEFORM_BARS],
+    next: AtomicUsize,
+}
+
+impl Waveform {
+    fn push(&self, rms: f32) {
+        let next = self.next.load(Ordering::Relaxed);
+        self.bars[next].store(rms.to_bits(), Ordering::Relaxed);
+        self.next.store((next + 1) % WAVEFORM_BARS, Ordering::Release);
+    }
+
+    fn levels(&self) -> [f32; WAVEFORM_BARS] {
+        let next = self.next.load(Ordering::Acquire);
+        std::array::from_fn(|i| {
+            f32::from_bits(self.bars[(next + i) % WAVEFORM_BARS].load(Ordering::Relaxed))
+        })
+    }
+}
+
+struct MeteredSource<S> {
+    source: S,
+    waveform: Arc<Waveform>,
+    window_samples: u32,
+    count: u32,
+    sum_squares: f32,
+}
+
+impl<S: rodio::Source> Iterator for MeteredSource<S> {
+    type Item = rodio::Sample;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.source.next()?;
+        if sample.is_finite() {
+            self.sum_squares += sample * sample;
+        }
+        self.count += 1;
+        if self.count >= self.window_samples {
+            self.waveform.push((self.sum_squares / self.count as f32).sqrt().min(1.0));
+            self.count = 0;
+            self.sum_squares = 0.0;
+        }
+        Some(sample)
+    }
+}
+
+impl<S: rodio::Source> rodio::Source for MeteredSource<S> {
+    fn current_span_len(&self) -> Option<usize> { self.source.current_span_len() }
+    fn channels(&self) -> rodio::ChannelCount { self.source.channels() }
+    fn sample_rate(&self) -> rodio::SampleRate { self.source.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
+
+    fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
+        self.source.try_seek(position)?;
+        self.count = 0;
+        self.sum_squares = 0.0;
+        for _ in 0..WAVEFORM_BARS {
+            self.waveform.push(0.0);
+        }
+        Ok(())
+    }
+}
 
 // ---------------------------------------------------------------------------------------
 // App side
@@ -355,6 +421,7 @@ enum HostMessage {
 struct Track {
     token: u64,
     player: Arc<rodio::Player>,
+    waveform: Arc<Waveform>,
     download: Arc<Download>,
     duration: f64,
     finished: bool,
@@ -421,13 +488,15 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
     let mut pending: Option<(u64, Arc<Download>, f64, u64)> = None;
     let mut volume: f32 = 1.0;
     let mut playing = false;
+    let mut last_time_message = Instant::now();
 
     loop {
-        let message = match rx.recv_timeout(TICK) {
+        let message = match rx.recv_timeout(WAVEFORM_INTERVAL) {
             Ok(m) => Some(m),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        let message_is_tick = message.is_none();
         match message {
             Some(HostMessage::Disconnected) => break,
             Some(HostMessage::Command(command)) => match command {
@@ -538,9 +607,12 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                 if !playing {
                     player.pause();
                 }
-                player.append(decoder);
+                let waveform = Arc::new(Waveform::default());
+                let window_samples = (rodio::Source::sample_rate(&decoder).get()
+                    * u32::from(rodio::Source::channels(&decoder).get()) / 125).max(1);
+                player.append(MeteredSource { source: decoder, waveform: waveform.clone(), window_samples, count: 0, sum_squares: 0.0 });
                 let mut next = Track {
-                    token, player, download, duration, finished: false,
+                    token, player, waveform, download, duration, finished: false,
                     seek_id, seeking: false, queued_seek: None,
                 };
                 if start > 0.0 {
@@ -579,6 +651,13 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                 }
                 continue;
             }
+            if playing && !t.download.is_waiting() && message_is_tick {
+                emit(json!({ "event": "waveform", "token": t.token, "levels": t.waveform.levels() }));
+            }
+            if last_time_message.elapsed() < TICK {
+                continue;
+            }
+            last_time_message = Instant::now();
             emit(json!({
                 "event": "time",
                 "token": t.token,

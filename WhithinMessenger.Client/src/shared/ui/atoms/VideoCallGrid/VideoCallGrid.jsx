@@ -772,6 +772,13 @@ const VideoCallGrid = ({
   }, [extendedParticipants]);
 
   const renderParticipantTile = (participant, isSmall = false) => {
+    if (participant.musicTile) {
+      return (
+        <div key={participant.id} className={`video-tile${isSmall ? ' small-tile' : ''}`}>
+          {participant.musicTile}
+        </div>
+      );
+    }
     const isFocused = participant.id === focusedParticipantId;
     const channelParticipant = findChannelParticipant(activeVoiceChannelParticipants, participant.id);
     const isMuted = getParticipantIsMuted(

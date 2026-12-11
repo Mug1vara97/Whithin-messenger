@@ -23,6 +23,7 @@ import {
   getInputGainMultiplier,
   micThresholdToNoiseGateOpenDb,
   micThresholdToSensitivity,
+  readNoiseSuppressionEnabled,
   sensitivityToMicThreshold,
 } from '../../../lib/utils/voiceCallAudioSettings';
 import SettingsWakeSlider from '../../atoms/WakeSlider/SettingsWakeSlider';
@@ -32,15 +33,6 @@ import './AudioSettingsSection.css';
 function getDeviceLabel(device, fallback) {
   const label = device?.label?.trim();
   return label || fallback;
-}
-
-function readNoiseSuppressionEnabled() {
-  try {
-    const saved = localStorage.getItem('noiseSuppression');
-    return saved ? JSON.parse(saved) : false;
-  } catch {
-    return false;
-  }
 }
 
 export function AudioSettingsSection({ active = true }) {

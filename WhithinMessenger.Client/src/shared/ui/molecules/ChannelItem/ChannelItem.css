@@ -229,6 +229,14 @@
   user-select: none;
 }
 
+.voice-participant--music {
+  cursor: default;
+}
+
+.voice-participant--music .voice-participant-avatar-wrap {
+  color: var(--primary, #7168ed);
+}
+
 .voice-participant__layout {
   display: flex;
   align-items: center;

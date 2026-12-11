@@ -1,0 +1,308 @@
+.room-wheel-paper.MuiPaper-root {
+  width: min(720px, calc(100vw - 32px));
+  margin: 16px;
+  max-height: calc(100% - 32px);
+  border: 1px solid var(--border, #363745);
+  border-radius: 20px;
+  background: var(--surface, #20212b);
+  color: var(--text, #f3f4fa);
+}
+
+.room-wheel {
+  padding: clamp(16px, 4vw, 26px);
+}
+
+.room-wheel-header,
+.room-wheel-modes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.room-wheel-header {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+
+.room-wheel-header h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 750;
+}
+
+.room-wheel button {
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.room-wheel button:focus-visible,
+.room-wheel textarea:focus-visible {
+  outline: 2px solid var(--primary, #7168ed);
+  outline-offset: 2px;
+}
+
+.room-wheel button:disabled {
+  cursor: default;
+  opacity: .6;
+}
+
+.room-wheel-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--surface-hover, #ffffff12);
+}
+
+.room-wheel-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(16px, 4vw, 28px);
+}
+
+.room-wheel-stage {
+  display: grid;
+  place-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.room-wheel-figure {
+  position: relative;
+  width: min(100%, 288px);
+  aspect-ratio: 1;
+  margin-top: 6px;
+  padding: 5px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  background: var(--border, #343642);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 22%);
+}
+
+.room-wheel-rim {
+  position: absolute;
+  inset: 5px;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+.room-wheel-rotor {
+  position: absolute;
+  inset: 0;
+}
+
+.room-wheel-spoke {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.room-wheel-slice-label {
+  position: absolute;
+  top: 24%;
+  left: 50%;
+  width: 36%;
+  transform: translate(-50%, -50%) rotate(90deg);
+  color: white;
+  font-size: clamp(9px, 2.5vw, 12px);
+  font-weight: 750;
+  text-shadow: 0 1px 3px #0008;
+  text-align: center;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.room-wheel-pointer {
+  position: absolute;
+  z-index: 1;
+  top: -4px;
+  left: 50%;
+  width: 24px;
+  height: 23px;
+  background: #f7f5ff;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  transform: translateX(-50%);
+}
+
+.room-wheel-hub {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 45px;
+  height: 45px;
+  border-radius: 50%;
+  border: 2px solid #fff3;
+  color: white;
+  background: #232133;
+  box-shadow: 0 2px 9px #0005;
+}
+
+.room-wheel-result {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  min-height: 48px;
+  color: var(--text-muted, #c0bfd0);
+  font-size: 13px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.room-wheel-result strong {
+  color: var(--text, #f3f4fa);
+  font-size: 18px;
+}
+
+.room-wheel-config {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.room-wheel-modes {
+  gap: 3px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--background, #161721);
+}
+
+.room-wheel-modes button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  padding: 9px 5px;
+  border-radius: 8px;
+  background: transparent;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.room-wheel-modes button[aria-pressed='true'] {
+  background: var(--surface-hover, #ffffff19);
+}
+
+.room-wheel-people {
+  display: flex;
+  align-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 120px;
+  max-height: 170px;
+  overflow: auto;
+  list-style: none;
+  padding: 10px;
+  margin: 0;
+  border: 1px solid var(--border, #363745);
+  border-radius: 12px;
+}
+
+.room-wheel-people li {
+  height: fit-content;
+  max-width: 100%;
+}
+
+.room-wheel-people button {
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-hover, #ffffff12);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-wheel-people button[aria-pressed='false'] {
+  background: transparent;
+  color: var(--text-muted, #c0bfd0);
+  text-decoration: line-through;
+}
+
+.room-wheel-input {
+  display: grid;
+  gap: 6px;
+  color: var(--text-muted, #c0bfd0);
+  font-size: 13px;
+}
+
+.room-wheel-input textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 112px;
+  max-height: 40vh;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #363745);
+  border-radius: 12px;
+  background: var(--background, #161721);
+  color: var(--text, #f3f4fa);
+  font: inherit;
+  line-height: 1.5;
+}
+
+.room-wheel button.room-wheel-launch {
+  padding: 12px 16px;
+  border-radius: 10px;
+  color: white;
+  background: var(--primary, #6454db);
+  font-weight: 750;
+}
+
+.room-wheel-launch:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+
+.room-wheel-error { color: var(--danger, #ff8585); }
+.room-wheel-hint { color: var(--text-muted, #c0bfd0); }
+
+.room-wheel-play {
+  position: fixed;
+  z-index: 1250;
+  top: clamp(60px, 12vh, 105px);
+  right: min(4vw, 36px);
+  width: min(326px, calc(100vw - 28px));
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--border, #363745);
+  border-radius: 20px;
+  background: var(--surface, #20212b);
+  color: var(--text, #f3f4fa);
+  box-shadow: 0 16px 48px rgb(0 0 0 / 44%);
+}
+
+.room-wheel-play-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.room-wheel-play .room-wheel-figure {
+  width: min(100%, 238px, 44vh);
+  margin: 0 auto;
+}
+
+.room-wheel button.room-wheel-start {
+  width: 100%;
+  padding: 4px;
+  border-radius: 14px;
+  background: transparent;
+}
+
+.room-wheel button.room-wheel-start:disabled {
+  opacity: 1;
+}
+
+@media (max-width: 620px) {
+  .room-wheel-content { grid-template-columns: 1fr; }
+  .room-wheel-figure { width: min(66vw, 220px); }
+  .room-wheel-people { min-height: 0; max-height: 100px; }
+}

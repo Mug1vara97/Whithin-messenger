@@ -115,6 +115,12 @@
   bottom: calc(var(--chat-composer-inset-expanded, 150px) + 12px);
 }
 
+/* These layouts reserve a separate row for the composer. */
+:is([data-interface-design='rounded'], [data-interface-design='system24'])
+  .messages:not(.messages--selection-mode) + .chat-jump-latest {
+  bottom: 8px;
+}
+
 .group-chat-container .messages {
   flex: 1;
   overflow-y: auto;

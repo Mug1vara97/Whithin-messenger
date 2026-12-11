@@ -10,7 +10,7 @@
   gap: 12px;
 }
 
-.room-music :is(.room-music-row, form, label, .room-music-votes, button) {
+.room-music :is(.room-music-row, form, label, .room-music-controls, button) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -37,7 +37,7 @@
 .room-music svg { font-size: 20px; }
 .room-music-row > button { margin-left: auto; }
 .room-music-row > div,
-.room-music-votes button,
+.room-music-controls button,
 .room-music input {
   flex: 1;
   min-width: 0;
@@ -64,3 +64,94 @@
 .room-music-results { max-height: 23vh; overflow-y: auto; }
 .room-music-results:empty { display: none; }
 .room-music-results .room-music-row { padding: 6px 0; }
+
+.room-music-tile-button {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(10px, 3vw, 22px);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: clamp(14px, 4vw, 26px);
+  overflow: hidden;
+  border: 0;
+  border-radius: inherit;
+  color: #f7efff;
+  font: inherit;
+  text-align: left;
+  background: radial-gradient(ellipse at 12% 52%, #8a287c66, transparent 70%),
+    linear-gradient(115deg, #281238, #120e24 58%, #1a1441);
+  box-shadow: inset 0 0 0 1px #e6a3ff36;
+  cursor: pointer;
+}
+
+.room-music-tile-button:hover,
+.room-music-tile-button:focus-visible {
+  box-shadow: inset 0 0 0 2px #dc94ff;
+}
+
+.room-music-tile-info {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.room-music-tile-info strong {
+  font-size: clamp(14px, 2.5vw, 19px);
+}
+
+.room-music-tile-info small {
+  color: #dec3f2;
+  font-size: 12px;
+}
+
+.room-music-tile-info :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.room-music-record {
+  display: grid;
+  place-items: center;
+  width: clamp(40px, 11vw, 82px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: white;
+  background: radial-gradient(circle, #c944b8 0 24%, transparent 25%),
+    repeating-radial-gradient(circle, #322144 0 2px, #1a102a 3px 4px);
+  box-shadow: 0 0 24px #bc3de750, inset 0 0 0 1px #fff3;
+}
+
+.room-dj-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 56%, #4b1559 0, #24112f 38%, #090710 85%);
+}
+
+.room-dj-wave {
+  position: absolute;
+  top: 57%;
+  inset-inline: max(4%, 16px);
+  display: flex;
+  align-items: center;
+  gap: clamp(2px, 0.6vw, 8px);
+  height: min(28vh, 185px);
+  transform: translateY(-50%);
+  opacity: .8;
+}
+
+.room-dj-wave span {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(to bottom, #da51ef, #af2ada 50%, #62208c);
+  box-shadow: 0 0 18px #d339d869;
+  transform: scaleY(calc(.055 + var(--amplitude, 0) * .945));
+  transition: transform 110ms ease-out;
+}

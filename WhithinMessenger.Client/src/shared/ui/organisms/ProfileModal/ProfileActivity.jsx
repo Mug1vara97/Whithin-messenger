@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import SportsEsportsOutlinedIcon from '@mui/icons-material/SportsEsportsOutlined';
 import DesktopWindowsOutlinedIcon from '@mui/icons-material/DesktopWindowsOutlined';
+import { MEDIA_BASE_URL } from '../../../lib/constants/apiEndpoints';
+import './ProfileActivity.css';
 
 function useElapsedTime(startedAt) {
   const [now, setNow] = useState(Date.now);
@@ -22,8 +24,12 @@ function useElapsedTime(startedAt) {
 
 export default function ProfileActivity({ activity, settings }) {
   const elapsed = useElapsedTime(activity?.startedAt);
+  const [failedIcon, setFailedIcon] = useState(null);
   if (!activity && !settings?.supported) return null;
   const game = activity?.kind === 'game';
+  const icon = /^\d{16,21}$/.test(activity?.applicationId || '') && /^[a-f\d]{32}$/i.test(activity?.iconHash || '')
+    ? `${MEDIA_BASE_URL}/api/activity/icon/${activity.applicationId}/${activity.iconHash}`
+    : null;
 
   return (
     <section className="profile-modal__panel profile-activity" aria-label="Активность">
@@ -31,7 +37,8 @@ export default function ProfileActivity({ activity, settings }) {
       {activity && (
         <div className="profile-activity__current">
           <span className="profile-activity__icon" aria-hidden="true">
-            {game ? <SportsEsportsOutlinedIcon fontSize="small" /> : <DesktopWindowsOutlinedIcon fontSize="small" />}
+            {icon && failedIcon !== icon ? <img src={icon} alt="" onError={() => setFailedIcon(icon)} />
+              : game ? <SportsEsportsOutlinedIcon fontSize="small" /> : <DesktopWindowsOutlinedIcon fontSize="small" />}
           </span>
           <div className="profile-activity__details">
             <span>{game ? 'Играет в' : 'Использует'}</span>

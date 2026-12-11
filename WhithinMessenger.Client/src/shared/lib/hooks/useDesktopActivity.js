@@ -65,7 +65,10 @@ export function useDesktopActivity(userId) {
           await queue(async () => {
             if (current) {
               publishedFor.current = userId;
-              await apiClient.put('/activity/me', { name: current.name, kind: current.kind });
+              await apiClient.put('/activity/me', {
+                name: current.name, kind: current.kind,
+                applicationId: current.applicationId, iconHash: current.iconHash,
+              });
             } else if (publishedFor.current === userId) {
               await apiClient.delete('/activity/me');
               publishedFor.current = null;

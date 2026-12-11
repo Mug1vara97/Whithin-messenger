@@ -8,6 +8,7 @@ const https = require('https');
 const { Server } = require('socket.io');
 const dotenv = require('dotenv');
 const { attachRoomMusic, leaveMusic } = require('./roomMusic');
+const { attachRoomWheel } = require('./roomWheel');
 
 dotenv.config();
 
@@ -232,6 +233,15 @@ function getChannelParticipants(channelId) {
         });
     }
 
+    if (room?.music) {
+        participants.push({
+            userId: `whithin-dj:${room.id}`,
+            name: 'Whithin DJ',
+            avatarColor: '#7168ed',
+            isActive: true
+        });
+    }
+
     return participants;
 }
 
@@ -271,7 +281,8 @@ async function generateToken(roomName, participantName, identity) {
 }
 
 io.on('connection', async (socket) => {
-    attachRoomMusic(socket, rooms);
+    attachRoomMusic(socket, rooms, scheduleChannelUpdate);
+    attachRoomWheel(socket, rooms);
     console.log('Client connected:', socket.id);
 
     // Handle voice activity
@@ -1020,6 +1031,7 @@ io.on('connection', async (socket) => {
         // Сохраняем данные peer перед удалением
         const peerData = {
             id: peerToMove.id,
+            socket: userSocket,
             userId: peerToMove.userId,
             name: peerToMove.name,
             muted: peerToMove.muted,

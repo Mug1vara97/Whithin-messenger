@@ -2,15 +2,11 @@ const { randomUUID } = require('node:crypto');
 
 function snapshot(room, id) {
     const music = room.music;
+    if (!music) return { roomId: room.id, active: false, queue: [], playing: false, position: 0 };
     const elapsed = music.startedAt === null ? 0 : Date.now() - music.startedAt;
     return {
         roomId: room.id,
-        listeners: music.members.size,
-        majority: Math.floor(music.members.size / 2) + 1,
-        skipVotes: music.skip.size,
-        toggleVotes: music.toggle.size,
-        votedSkip: music.skip.has(id),
-        votedToggle: music.toggle.has(id),
+        active: true,
         queue: music.queue.map(({ owner, ...track }) => ({ ...track, mine: owner === id })),
         playing: music.startedAt !== null,
         position: (music.offset + elapsed) / 1000,
@@ -18,8 +14,10 @@ function snapshot(room, id) {
 }
 
 function publish(room) {
-    for (const id of room.music.members) {
-        room.peers.get(id)?.socket.emit('roomMusicState', snapshot(room, id));
+    for (const peer of room.peers.values()) {
+        if (peer.socket?.data.roomId === room.id) {
+            peer.socket.emit('roomMusicState', snapshot(room, peer.id));
+        }
     }
 }
 
@@ -27,8 +25,6 @@ function advance(room) {
     const music = room.music;
     clearTimeout(music.timer);
     music.queue.shift();
-    music.skip.clear();
-    music.toggle.clear();
     music.offset = 0;
     music.startedAt = null;
     if (music.queue.length) start(room);
@@ -43,14 +39,12 @@ function start(room) {
 
 function leaveMusic(room, id) {
     const music = room.music;
-    if (!music?.members.delete(id)) return;
-    if (!music.members.size) {
+    if (!music) return;
+    const remaining = Array.from(room.peers.values()).some(peer =>
+        peer.id !== id && peer.socket?.data.roomId === room.id);
+    if (!remaining) {
         clearTimeout(music.timer);
         delete room.music;
-    } else {
-        music.skip.delete(id);
-        music.toggle.delete(id);
-        resolveVotes(room);
     }
 }
 
@@ -70,21 +64,6 @@ function cleanTrack(track, peer) {
     };
 }
 
-function resolveVotes(room) {
-    const music = room.music;
-    if (music.skip.size > music.members.size / 2) return advance(room);
-    if (music.toggle.size > music.members.size / 2) {
-        music.toggle.clear();
-        if (music.startedAt === null) start(room);
-        else {
-            clearTimeout(music.timer);
-            music.offset += Date.now() - music.startedAt;
-            music.startedAt = null;
-        }
-    }
-    publish(room);
-}
-
 function command(room, peer, request) {
     const music = room.music;
     if (request.action === 'add') {
@@ -98,35 +77,42 @@ function command(room, peer, request) {
         if (index < 0) return 'Очередь уже изменилась';
         if (request.action === 'remove' && index > 0 && music.queue[index].owner === peer.id) {
             music.queue.splice(index, 1);
-        } else if (index === 0 && (request.action === 'skip' ||
-            request.action === (music.startedAt === null ? 'play' : 'pause'))) {
-            const votes = request.action === 'skip' ? music.skip : music.toggle;
-            if (request.vote === true) votes.add(peer.id);
-            else votes.delete(peer.id);
-            return resolveVotes(room);
+        } else if (index === 0 && request.action === 'skip') {
+            return advance(room);
+        } else if (index === 0 && request.action === 'pause' && music.startedAt !== null) {
+            clearTimeout(music.timer);
+            music.offset += Date.now() - music.startedAt;
+            music.startedAt = null;
+        } else if (index === 0 && request.action === 'play' && music.startedAt === null) {
+            start(room);
         } else return 'Действие недоступно';
     }
     publish(room);
 }
 
-function attachRoomMusic(socket, rooms) {
+function attachRoomMusic(socket, rooms, scheduleChannelUpdate) {
     socket.on('roomMusic', (request, reply) => {
         if (typeof reply !== 'function') return;
         const room = rooms.get(socket.data.roomId);
         const peer = room?.peers.get(socket.id);
         if (!peer?.serverId || room.id !== request?.roomId) return reply('Подключитесь к голосовому каналу');
-        if (request.action === 'join') {
-            room.music ??= {
-                members: new Set(), queue: [], skip: new Set(), toggle: new Set(), offset: 0, startedAt: null,
-            };
-            room.music.members.add(socket.id);
+        if (request.action === 'sync') {
+            socket.emit('roomMusicState', snapshot(room, socket.id));
+        } else if (request.action === 'join') {
+            if (!room.music) {
+                room.music = { queue: [], offset: 0, startedAt: null };
+                publish(room);
+                scheduleChannelUpdate(room.id);
+            } else socket.emit('roomMusicState', snapshot(room, socket.id));
+        } else if (request.action === 'stop') {
+            clearTimeout(room.music?.timer);
+            delete room.music;
             publish(room);
-            return reply(null);
+            scheduleChannelUpdate(room.id);
+        } else if (request.action !== 'leave') {
+            if (!room.music) return reply('Сначала включите Whithin DJ');
+            return reply(command(room, peer, request) || null);
         }
-        if (!room.music?.members.has(socket.id)) return reply('Подключитесь к музыке');
-        if (request.action === 'leave') leaveMusic(room, socket.id);
-        else if (request.action === 'sync') socket.emit('roomMusicState', snapshot(room, socket.id));
-        else return reply(command(room, peer, request) || null);
         reply(null);
     });
 }

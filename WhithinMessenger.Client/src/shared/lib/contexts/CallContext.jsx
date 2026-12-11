@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useEffect } from 'react';
 import { useCallStore } from '../stores/callStore';
 
 const CallContext = createContext();
@@ -12,8 +12,7 @@ export const useCall = () => {
 };
 
 export const CallProvider = ({ children }) => {
-  const isInitialized = useRef(false);
-  
+
   // Получаем реактивные значения из Zustand store через селекторы
   // Это критично для правильной подписки на изменения!
   const isConnected = useCallStore(state => state.isConnected);
@@ -55,26 +54,6 @@ export const CallProvider = ({ children }) => {
   const spatialAudioEnabled = useCallStore(state => state.spatialAudioEnabled);
   const showSpatialAudioStage = useCallStore(state => state.showSpatialAudioStage);
   const spatialPositionsVersion = useCallStore(state => state.spatialPositionsVersion);
-
-  // Инициализация шумоподавления из localStorage
-  useEffect(() => {
-    if (!isInitialized.current) {
-      const savedNoiseSuppression = localStorage.getItem('noiseSuppression');
-      if (savedNoiseSuppression) {
-        try {
-          const isNoiseSuppressed = JSON.parse(savedNoiseSuppression);
-          if (isNoiseSuppressed) {
-            // Устанавливаем состояние, но не включаем шумоподавление до создания потока
-            // Устанавливаем состояние через прямое обновление store
-            useCallStore.setState({ isNoiseSuppressed: true });
-          }
-        } catch (error) {
-          console.warn('Failed to parse noise suppression setting:', error);
-        }
-      }
-      isInitialized.current = true;
-    }
-  }, []);
 
   // Обработчик изменения настроек шумоподавления из других компонентов
   useEffect(() => {

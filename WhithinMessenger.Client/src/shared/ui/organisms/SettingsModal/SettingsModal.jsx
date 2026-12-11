@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { readNoiseSuppressionEnabled } from '../../../lib/utils/voiceCallAudioSettings';
 import CloseIcon from '@mui/icons-material/Close';
 import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined';
@@ -125,10 +126,7 @@ const SettingsModal = ({ isOpen, onClose, initialTab = 'account', onProfileUpdat
   const username = user?.username || user?.Username || user?.userName || 'Пользователь';
   const userEmail = user?.email || user?.Email;
 
-  const [noiseSuppression, setNoiseSuppression] = useState(() => {
-    const saved = localStorage.getItem('noiseSuppression');
-    return saved ? JSON.parse(saved) : false;
-  });
+  const [noiseSuppression, setNoiseSuppression] = useState(readNoiseSuppressionEnabled);
 
   const [hotkeys, setHotkeys] = useState(() => hotkeyStorage.getHotkeys());
   const [editingHotkey, setEditingHotkey] = useState(null);

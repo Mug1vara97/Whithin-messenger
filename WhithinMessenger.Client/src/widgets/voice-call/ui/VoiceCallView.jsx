@@ -22,7 +22,9 @@ import { memberListPanelWidthStorage } from '../../../shared/lib/utils/memberLis
 import { useMemberListPanelOpen } from '../../../shared/lib/hooks/useMemberListPanelOpen';
 import { useServerMemberListSidebar } from '../../../shared/lib/hooks/useServerMemberListSidebar';
 import './VoiceCallView.css';
-import RoomMusic from './RoomMusic';
+import RoomMusic, { RoomMusicBackdrop } from './RoomMusic';
+import RoomWheel from './RoomWheel';
+import { useRoomMusic } from '../../../entities/voice-call/api/roomMusic';
 
 
 const VoiceCallView = ({
@@ -116,6 +118,7 @@ const VoiceCallView = ({
   } = useGlobalCall(userId, userName);
 
   const isServerMuted = useCallStore((state) => selectActiveServerMuted(state, serverId));
+  const musicBotActive = useRoomMusic(state => isSameVoiceChannel(state.state?.roomId, channelId));
   const isServerDeafened = useCallStore((state) => selectActiveServerDeafened(state, serverId));
   const cachedSelfProfile = useCallStore((state) => state.selfVoiceProfile);
   const currentUserProfile = cachedSelfProfile?.userId === String(userId)
@@ -277,9 +280,15 @@ const VoiceCallView = ({
       videoParticipantsList.push(videoParticipant);
     });
     
+    if (musicBotActive) {
+      const id = `whithin-dj:${channelId}`;
+      videoParticipantsList.push({ id, userId: id, name: 'Whithin DJ', musicTile: <RoomMusic tile /> });
+    }
     console.log('Video participants updated:', videoParticipantsList);
     return appendTestParticipants(videoParticipantsList);
   }, [
+    musicBotActive,
+    channelId,
     participants, 
     userId, 
     userName, 
@@ -330,8 +339,11 @@ const VoiceCallView = ({
         </div>
         {serverId && (
           <div className="header-actions">
-            {isInCall && isSameVoiceChannel(currentRoomId, channelId) && window.__TAURI__?.event && (
-              <RoomMusic />
+            {isInCall && isSameVoiceChannel(currentRoomId, channelId) && (
+              <>
+                <RoomWheel key={channelId} channelId={channelId} participants={participants} userId={userId} userName={userName} />
+                <RoomMusic />
+              </>
             )}
             <button
               type="button"
@@ -349,6 +361,7 @@ const VoiceCallView = ({
       <div className="voice-call-body">
         <div className="voice-call-container">
           <div className="call-container">
+        {musicBotActive && <RoomMusicBackdrop />}
         <div className="root-idle">
           <div className="video-grid-wrapper">
             {/* Scroller */}

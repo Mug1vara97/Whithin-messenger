@@ -3,7 +3,7 @@ import { Draggable, Droppable } from '@hello-pangea/dnd';
 import { FaCog, FaLock } from 'react-icons/fa';
 import ContentPasteOutlinedIcon from '@mui/icons-material/ContentPasteOutlined';
 import NewspaperOutlinedIcon from '@mui/icons-material/NewspaperOutlined';
-import { VolumeUp } from '@mui/icons-material';
+import { MusicNote, VolumeUp } from '@mui/icons-material';
 import { useCallStore } from '../../../lib/stores/callStore';
 import { VoiceParticipantStatusIcons } from '../../atoms/VoiceParticipantStatusIcons';
 import UserAvatar from '../../atoms/UserAvatar';
@@ -99,6 +99,7 @@ const ChannelItem = ({
   const isPrivate = channel.isPrivate === true || channel.IsPrivate === true;
   const isCallOnlyChannel = channel.isCallOnlyChannel === true;
   const channelId = channel.chatId || channel.ChatId;
+  const musicBotId = `whithin-dj:${channelId}`;
 
   const participantSpeakingStates = useParticipantSpeakingStates();
   const participantMuteStates = useParticipantMuteStates();
@@ -220,7 +221,7 @@ const ChannelItem = ({
                   {...droppableProvided.droppableProps}
                   className={`voice-channel-participants ${droppableSnapshot.isDraggingOver ? 'dragging-over' : ''}`}
                 >
-                  {voiceParticipants.map((participant, participantIndex) => {
+                  {voiceParticipants.filter(p => p.userId !== musicBotId).map((participant, participantIndex) => {
                     const odUserId = participant.odUserId || participant.userId;
                     const participantId = String(odUserId);
                     const isMutedLive = getParticipantIsMuted(
@@ -294,6 +295,14 @@ const ChannelItem = ({
                     );
                   })}
                   {droppableProvided.placeholder}
+                  {voiceParticipants.some(p => p.userId === musicBotId) && (
+                    <div className="voice-participant voice-participant--music">
+                      <div className="voice-participant__layout">
+                        <span className="voice-participant-avatar-wrap"><MusicNote fontSize="small" /></span>
+                        <span className="voice-participant-name">Whithin DJ</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </Droppable>

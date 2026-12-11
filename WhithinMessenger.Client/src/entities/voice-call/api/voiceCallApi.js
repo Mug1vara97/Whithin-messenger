@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import { leaveRoomMusic } from './roomMusic';
+import { leaveRoomMusic, watchRoomMusic } from './roomMusic';
 import {
   AudioPresets,
   LocalAudioTrack,
@@ -833,6 +833,7 @@ class VoiceCallApi {
     this.joinedSocketId = socketId;
     this.roomId = roomId;
     if (this.room && sameRoom) {
+      if (serverId) watchRoomMusic(socket, roomId, useCallStore);
       return { alreadyJoined: true, existingPeers: response.existingPeers || [] };
     }
 
@@ -844,6 +845,7 @@ class VoiceCallApi {
       // Recovery republishes the app's gated audio mix after the room connects.
       if (!restoreMedia) await this.setMicrophoneEnabled(!initialMuted);
       this.setupRoomEventListeners();
+      if (serverId) watchRoomMusic(socket, roomId, useCallStore);
     } catch (error) {
       if (this.room === room) this.room = null;
       if (!restoreMedia) await this.leaveRoom();

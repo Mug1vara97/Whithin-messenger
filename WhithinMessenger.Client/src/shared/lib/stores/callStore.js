@@ -27,6 +27,7 @@ import {
   getAudioInputMediaConstraints,
   getEffectiveMicThreshold,
   micThresholdToNoiseGateOpenDb,
+  readNoiseSuppressionEnabled,
 } from '../utils/voiceCallAudioSettings';
 import {
   applyVoiceActivationTransmission,
@@ -429,7 +430,7 @@ export const useCallStore = create(
         hasAudioOutput: false,
         microphonePermission: 'unknown'
       },
-      isNoiseSuppressed: false,
+      isNoiseSuppressed: readNoiseSuppressionEnabled(),
       noiseSuppressionMode: 'rnnoise',
       userVolumes: new Map(),
       userMutedStates: new Map(),
@@ -2691,10 +2692,7 @@ export const useCallStore = create(
             stream = getLiveKitMicStream();
           }
 
-          const savedNoiseSuppression = localStorage.getItem('noiseSuppression');
-          const wantsNoiseSuppression = savedNoiseSuppression
-            ? JSON.parse(savedNoiseSuppression)
-            : false;
+          const wantsNoiseSuppression = readNoiseSuppressionEnabled();
 
           const buildMicConstraints = () => getAudioInputMediaConstraints().audio;
 
@@ -2731,9 +2729,10 @@ export const useCallStore = create(
           );
           set({ noiseSuppressionManager });
 
-          if (wantsNoiseSuppression) {
-            await noiseSuppressionManager.enable(state.noiseSuppressionMode || 'rnnoise');
-            set({ isNoiseSuppressed: true });
+          const noiseSuppressionActive = wantsNoiseSuppression
+            && await noiseSuppressionManager.enable(state.noiseSuppressionMode);
+          set({ isNoiseSuppressed: noiseSuppressionActive });
+          if (noiseSuppressionActive) {
             streamForPublish = noiseSuppressionManager.getProcessedStream() || stream;
           }
 

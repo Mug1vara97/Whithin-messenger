@@ -1,6 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { voiceCallApi } from '../api/voiceCallApi';
-import { NoiseSuppressionManager } from '../../../shared/lib/utils/noiseSuppression';
+import { readNoiseSuppressionEnabled } from '../../../shared/lib/utils/voiceCallAudioSettings';
 import { RoomEvent, Track } from 'livekit-client';
 
 // 🚨 TEST LOGGING - ДОЛЖНО ПОЯВИТЬСЯ В КОНСОЛИ 🚨
@@ -31,10 +31,7 @@ export const useVoiceCall = (userId, userName) => {
   const [volume, setVolume] = useState(1.0);
   const [audioBlocked, setAudioBlocked] = useState(false);
   const [error, setError] = useState(null);
-  const [isNoiseSuppressed, setIsNoiseSuppressed] = useState(() => {
-    const saved = localStorage.getItem('noiseSuppression');
-    return saved ? JSON.parse(saved) : false;
-  });
+  const [isNoiseSuppressed, setIsNoiseSuppressed] = useState(readNoiseSuppressionEnabled);
   const [noiseSuppressionMode, setNoiseSuppressionMode] = useState('rnnoise');
   const [userVolumes, setUserVolumes] = useState(new Map()); // Громкость каждого пользователя
   const [userMutedStates, setUserMutedStates] = useState(new Map()); // Состояние мута для каждого пользователя
