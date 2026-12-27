@@ -68,54 +68,42 @@ public class CollaborationController(WithinDbContext db) : ControllerBase
             FROM wh_expiry JOIN "Messages" m ON m."Id"=message
             WHERE m."ChatId"={chat} AND message=ANY({ids})
             """).ToListAsync();
-        var pages = await db.Database.SqlQuery<PageRow>($"""
-            SELECT url AS "Url", (extract(epoch from stamp)*1000)::bigint AS "Stamp", actor={Actor} AS "Mine",
-                cardinality(previous)>0 AS "CanBack", cardinality(following)>0 AS "CanForward"
-            FROM wh_page WHERE chat={chat} AND stamp>now()-interval '2 hours'
-            """).ToListAsync();
-        return Ok(new { reactions, timers, page = pages.FirstOrDefault() });
+        return Ok(new { reactions, timers });
+    }
+
+    [HttpPost("{chat:guid}/browser"), RequestSizeLimit(8192)]
+    public async Task<IActionResult> Browser(Guid chat, [FromBody] System.Text.Json.JsonElement command,
+        [FromServices] IHttpClientFactory clients, CancellationToken token)
+    {
+        if (!await Allowed(chat)) return Forbid();
+        if (command.ValueKind != System.Text.Json.JsonValueKind.Object) return BadRequest();
+        Response.Headers.CacheControl = "no-store";
+        using var client = clients.CreateClient();
+        client.Timeout = TimeSpan.FromSeconds(10);
+        try
+        {
+            using var result = await client.PostAsJsonAsync($"http://call-gateway:8098/{chat:D}/{Actor:D}",command,token);
+            if (!result.IsSuccessStatusCode) return StatusCode((int)result.StatusCode);
+            return Content(await result.Content.ReadAsStringAsync(token), "application/json");
+        }
+        catch (HttpRequestException) { return StatusCode(503); }
+        catch (TaskCanceledException) when (!token.IsCancellationRequested) { return StatusCode(504); }
+    }
+
+    static bool IsEmoji(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length>32 ||
+            System.Globalization.StringInfo.ParseCombiningCharacters(value).Length!=1) return false;
+        var first = System.Text.Rune.GetRuneAt(value,0).Value;
+        return first is >= 0x1F000 and <= 0x1FAFF or >= 0x2190 and <= 0x2BFF
+            or 0x00A9 or 0x00AE or 0x203C or 0x2049 or 0x2122 or 0x2139 or 0x3030 or 0x303D or 0x3297 or 0x3299
+            || value.EndsWith("\u20e3", StringComparison.Ordinal);
     }
 
     [HttpPost("{chat:guid}")]
     public async Task<IActionResult> Change(Guid chat, ChatChange change)
     {
         if (!await Allowed(chat)) return Forbid();
-        if (change.Kind == "stop")
-        {
-            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM wh_page WHERE chat={chat} AND actor={Actor}");
-            return NoContent();
-        }
-        if (change.Kind is "back" or "forward" or "reload")
-        {
-            var back = change.Kind == "back";
-            var changed = change.Kind == "reload"
-                ? await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE wh_page SET stamp=now(), actor={Actor} WHERE chat={chat} AND stamp>now()-interval '2 hours'")
-                : await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE wh_page SET stamp=now(), actor={Actor},
-                        url=CASE WHEN {back} THEN previous[1] ELSE following[1] END,
-                        previous=CASE WHEN {back} THEN previous[2:] ELSE array_prepend(url,previous) END,
-                        following=CASE WHEN {back} THEN array_prepend(url,following) ELSE following[2:] END
-                    WHERE chat={chat} AND stamp>now()-interval '2 hours'
-                        AND CASE WHEN {back} THEN cardinality(previous) ELSE cardinality(following) END > 0
-                    """);
-            return changed == 1 ? NoContent() : Conflict();
-        }
-        if (change.Kind == "page")
-        {
-            if (change.Url is not { Length: <= 2048 } ||
-                !Uri.TryCreate(change.Url, UriKind.Absolute, out var url) || url.Scheme != "https" ||
-                url.UserInfo.Length != 0 || url.IsLoopback || url.HostNameType != UriHostNameType.Dns ||
-                !url.Host.Contains('.') || url.Host.EndsWith(".local") || url.Host.EndsWith(".localhost"))
-                return BadRequest();
-            await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO wh_page(chat,actor,url,stamp) VALUES ({chat},{Actor},{url.AbsoluteUri},now())
-                ON CONFLICT(chat) DO UPDATE SET url=excluded.url,actor=excluded.actor,stamp=now(),
-                    previous=CASE WHEN wh_page.stamp>now()-interval '2 hours'
-                        THEN array_prepend(wh_page.url,wh_page.previous[1:19]) ELSE ARRAY[]::text[] END,
-                    following=ARRAY[]::text[]
-                """);
-            return NoContent();
-        }
         if (change.Message is not Guid id) return BadRequest();
         var owner = await db.Messages.Where(m => m.Id == id && m.ChatId == chat)
             .Select(m => (Guid?)m.UserId).SingleOrDefaultAsync();
@@ -134,7 +122,7 @@ public class CollaborationController(WithinDbContext db) : ControllerBase
             }
             return NoContent();
         }
-        if (change.Emoji is not ("👍" or "❤️" or "😂" or "🔥" or "👏" or "😍" or "🥰" or "😁" or "🤣" or "🤔" or "😮" or "😢" or "😭" or "😡" or "👎" or "🤝" or "🙏" or "🎉" or "💯" or "👀" or "😎" or "💔" or "🤯" or "🤩")) return BadRequest();
+        if (!IsEmoji(change.Emoji)) return BadRequest();
         if (change.Kind == "add")
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO wh_reaction VALUES ({id},{Actor},{change.Emoji}) ON CONFLICT DO NOTHING");
         else if (change.Kind == "remove")

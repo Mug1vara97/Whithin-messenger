@@ -120,7 +120,7 @@ import { insertTextAtCursor } from '../../../shared/lib/utils/insertTextAtCursor
 import { useUserBlocks } from '../../../shared/lib/contexts/UserBlockContext';
 import { muteChat, unmuteChat, isChatMuted } from '../../../shared/lib/utils/chatMuteStore';
 import Schedule from './Schedule';
-import { useTogether, MessageTools, SharedBrowser } from '../../../shared/ui/Together';
+import { useTogether, MessageTools } from '../../../shared/ui/Together';
 import SendIcon from '../../../shared/ui/atoms/SendIcon';
 import StickerIcon from '../../../shared/ui/atoms/StickerIcon';
 import './ChatRoom.css';
@@ -2177,7 +2177,7 @@ const ChatRoom = ({
           </div>
         </div>
         <div className="header-actions">
-          <SharedBrowser key={chatId} room={together} />
+          {together.error && <button type="button" onClick={together.clear}>{together.error}</button>}
           {!isServerChat && !isSavedMessages && (isPrivateChat || isGroupChat) && !isCallActiveInThisChat && !hasJoinableCallInThisChat && (
             <button
               onClick={handleStartCall}
@@ -2602,7 +2602,7 @@ const ChatRoom = ({
                       )}
                     </div>
                     {messageBody}
-                    {!isSelectionMode && <MessageTools room={together} id={msg.messageId} own={isOwn}/> }
+                    {!isSelectionMode && <MessageTools room={together} id={msg.messageId}/> }
                   </div>
                   {isSelectionMode && (
                     <span className="message-select-toggle" aria-hidden="true">

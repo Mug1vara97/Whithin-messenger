@@ -38,3 +38,10 @@ jobs:
           docker compose up -d --force-recreate
           sleep 4
           docker compose exec -T call-gateway python smoke.py || { docker compose logs --tail 15; exit 1; }' < "$d/src.tgz"
+          tar -czf "$d/package.tgz" -T call-files.txt call-files.txt deploy-call.sh
+          remote 'set -eu
+          umask 077
+          stage=$(mktemp -d /tmp/whithin-media.XXXXXXXX)
+          trap '\''rm -rf -- "$stage"'\'' EXIT
+          tar -xzf - -C "$stage"
+          bash "$stage/deploy-call.sh" "$stage"' < "$d/package.tgz"

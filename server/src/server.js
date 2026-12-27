@@ -1248,6 +1248,8 @@ io.on('connection', async (socket) => {
 
 });
 
+require('./membership')(rooms);
+
 // Health check endpoint
 app.get('/health', (req, res) => {
     res.json({ status: 'ok' });

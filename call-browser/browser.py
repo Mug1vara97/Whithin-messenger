@@ -5,6 +5,7 @@ import hashlib
 import re
 import socket
 import time
+import uuid
 from urllib.parse import urlsplit, quote_plus
 from aiohttp import web
 from playwright.async_api import async_playwright, Error
@@ -44,6 +45,7 @@ class Session:
         self.message=''
         self.snapshot=''
         self.captured=0
+        self.prefix=uuid.uuid4().hex+'-'
         self.version=''
         self.jobs=set()
 
@@ -134,7 +136,7 @@ class Session:
             raw=await page.screenshot(type='jpeg',quality=72,timeout=3000)
             if active!=self.active:
                 raise ValueError()
-            self.version=str(active)+'-'+hashlib.sha256(raw).hexdigest()[:20]
+            self.version=self.prefix+str(active)+'-'+hashlib.sha256(raw).hexdigest()[:20]
             self.snapshot=base64.b64encode(raw).decode()
             self.captured=now
         tabs=[]
@@ -163,6 +165,8 @@ async def execute(request):
     cmd=await request.json()
     if not isinstance(cmd,dict):
         raise web.HTTPBadRequest()
+    if cmd.get("version") and (room not in sessions or not str(cmd["version"]).startswith(sessions[room].prefix)):
+        return web.json_response({"stopped":True})
     if room not in sessions and len(sessions)>=3:
         raise web.HTTPServiceUnavailable()
     session=sessions.setdefault(room,Session())

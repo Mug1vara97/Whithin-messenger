@@ -1,0 +1,24 @@
+.wb-open,.wb-mask button{border:0;background:transparent;color:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:7px;border-radius:9px;min-height:32px;font:inherit}
+.wb-open{color:var(--text,#eee);flex-shrink:0}
+.wb-open:hover,.wb-mask button:hover{background:#8998bb35}
+.wb-open.wb-floating{position:absolute;top:14px;left:14px;z-index:38;background:#171c28db;color:white}
+.wb-mask{position:fixed;inset:0;display:grid;place-items:center;z-index:22000;background:#030711bf;color:#e8edfb;font:14px/1.45 system-ui;overscroll-behavior:contain}
+.wb-confirm,.wb-window{border:1px solid #ffffff1a;box-shadow:0 20px 70px #0007;border-radius:18px;background:#1c2330;overflow:hidden}
+.wb-confirm{max-width:min(400px,90vw);padding:24px}
+.wb-confirm p,.wb-foot{color:#bdc9df}
+.wb-confirm div{display:flex;justify-content:flex-end;gap:12px}
+.wb-confirm button:last-child{background:#5264d8;color:white;padding:10px 15px}
+.wb-window{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;width:92vw;height:90vh}
+.wb-window.wb-full{width:100vw;height:100dvh;border-radius:0}
+.wb-row,.wb-tabs,.wb-tabs>div{display:flex;align-items:center;gap:4px;min-width:0}
+.wb-row{padding:7px 10px}
+.wb-row svg{font-size:19px}
+.wb-tabs{flex:1;overflow-x:auto;scrollbar-width:thin}
+.wb-tabs>div{background:#161c28;border-radius:10px;min-width:116px;max-width:210px;flex:1}
+.wb-tabs>div.chosen{background:#39445d}
+.wb-tabs button:first-child{display:block;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.wb-row input{border:none;min-width:0;flex:1;padding:9px 16px;background:#0e1420;color:white;border-radius:18px}
+.wb-view{display:flex;align-items:center;justify-content:center;min-height:0;min-width:0;background:#0f141f;overflow:hidden;container-type:size}
+.wb-view img{width:min(100cqw,160cqh);height:auto;max-height:100%;aspect-ratio:1.6;outline:none;cursor:default;user-select:none}
+.wb-foot{justify-content:space-between;font-size:12px}
+.wb-foot button{color:#ffb7bd;flex-shrink:0}

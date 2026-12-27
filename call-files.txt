@@ -1,0 +1,7 @@
+WhithinMessenger.Client/src/shared/ui/Together.jsx
+WhithinMessenger.Client/src/widgets/chat-room/ui/ChatRoom.jsx
+WhithinMessenger.Client/src/shared/ui/CallBrowser.jsx
+WhithinMessenger.Client/src/shared/ui/CallBrowser.css
+WhithinMessenger.Client/src/shared/ui/molecules/ChatVoiceCall/ChatVoiceCall.jsx
+WhithinMessenger.Backend/src/WhithinMessenger.Api/Controllers/CollaborationController.cs
+server/src/membership.js

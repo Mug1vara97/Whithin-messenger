@@ -1,3 +1,4 @@
+import CallBrowser from '../../../shared/ui/CallBrowser';
 import React, { useEffect, useMemo, useCallback } from 'react';
 import { People } from '@mui/icons-material';
 import { useGlobalCall } from '../../../shared/lib/hooks/useGlobalCall';
@@ -327,6 +328,7 @@ const VoiceCallView = ({
         <div className="header-left">
           <h2 className="username">{currentCall?.channelName || channelName}</h2>
         </div>
+        {isInCall && isSameVoiceChannel(currentRoomId,channelId) && <CallBrowser key={channelId} room={channelId} />}
         {serverId && (
           <div className="header-actions">
             <button

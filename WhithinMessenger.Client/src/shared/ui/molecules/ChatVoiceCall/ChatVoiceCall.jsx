@@ -1,3 +1,4 @@
+import CallBrowser from '../../CallBrowser';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGlobalCall } from '../../../lib/hooks/useGlobalCall';
 import {
@@ -443,6 +444,7 @@ const ChatVoiceCall = ({
       onPointerMove={isDmChromeAutoHide ? bumpChromeVisibility : undefined}
       onPointerDown={isDmChromeAutoHide ? bumpChromeVisibility : undefined}
     >
+      {isInCall && isSameVoiceChannel(currentRoomId,chatId) && <CallBrowser key={chatId} room={chatId} floating />}
       {testMode && (
         <div className={styles.testControls}>
           <button
