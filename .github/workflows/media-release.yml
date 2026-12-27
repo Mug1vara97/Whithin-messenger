@@ -28,10 +28,30 @@ jobs:
           unset SSH_KEY
           echo '2.59.41.26 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICO9yjKldIGruwCJAn3nbW1Eu4QrtmJ0022tLQXZQdsc' > "$d/known_hosts"
           remote() { ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$d/known_hosts" -o ConnectTimeout=10 -i "$d/key" root@2.59.41.26 "$@"; }
-          tar -czf "$d/package.tgz" -T media-files.txt media-files.txt deploy-media.sh
+          curl --fail --location --retry 3 --silent --show-error https://github.com/Mug1vara97/Whithin-messenger/releases/download/android-v1.0.46/Whithin-1.0.46.apk > "$d/Whithin-1.0.46.apk"
+          cd "$d"
+          echo 'e299682304b83600af891ad217f8cb1e6e4a3e553e6258683e236b386f0a2756  Whithin-1.0.46.apk' | sha256sum -c
+          cat > latest.json <<'JSON'
+          {"versionCode":47,"versionName":"1.0.46","apkUrl":"https://whithin.ru/uploads/app-android/Whithin-1.0.46.apk","changelog":"Редакторы фото и видео, управление скоростью при просмотре, эмодзи и реакции, сеансы устройств, таймер удаления сообщений и совместный браузер.","githubReleaseUrl":"https://github.com/Mug1vara97/Whithin-messenger/releases/tag/android-v1.0.46"}
+          JSON
+          tar -czf "$d/apk.tgz" Whithin-1.0.46.apk latest.json
           remote 'set -eu
-          umask 077
-          stage=$(mktemp -d /tmp/whithin-media.XXXXXXXX)
+          cd /home/whithin-messenger
+          test "$(curl -sS -o /dev/null -w "%{http_code}" https://whithin.ru/api/together/sessions)" = 401
+          dir=data/wwwroot/uploads/app-android
+          mkdir -p "$dir"
+          stage=$(mktemp -d /tmp/whithin-android.XXXXXXXX)
           trap '\''rm -rf -- "$stage"'\'' EXIT
           tar -xzf - -C "$stage"
-          bash "$stage/deploy-media.sh" "$stage"' < "$d/package.tgz"
+          if test -f "$dir/latest.json"; then
+            python3 -c "import json,sys; assert json.load(open(sys.argv[1], encoding=\"utf-8-sig\"))[\"versionCode\"] <= 47" "$dir/latest.json"
+            cp "$dir/latest.json" "/home/whithin-previous-android-$(date +%s).json"
+          fi
+          install -m 644 "$stage/Whithin-1.0.46.apk" "$dir/Whithin-1.0.46.apk.tmp"
+          mv "$dir/Whithin-1.0.46.apk.tmp" "$dir/Whithin-1.0.46.apk"
+          curl -fsS --range 0-31 https://whithin.ru/uploads/app-android/Whithin-1.0.46.apk -o "$stage/header"
+          test "$(head -c 2 "$stage/header")" = PK
+          install -m 644 "$stage/latest.json" "$dir/latest.json.tmp"
+          mv "$dir/latest.json.tmp" "$dir/latest.json"
+          curl -fsS https://whithin.ru/uploads/app-android/latest.json | grep -q 1.0.46
+          echo "Android 1.0.46 available"' < "$d/apk.tgz"

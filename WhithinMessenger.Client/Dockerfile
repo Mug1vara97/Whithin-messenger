@@ -10,7 +10,7 @@ RUN npm ci --legacy-peer-deps || npm install --legacy-peer-deps && \
 
 COPY src ./src
 COPY public ./public
-COPY index.html ./
+COPY index.html media-viewer.html ./
 COPY vite.config.js ./
 
 ENV VITE_API_URL=https://whithin.ru
@@ -29,7 +29,8 @@ WORKDIR /app
 RUN npm install -g serve
 
 COPY --from=build /app/dist ./dist
+COPY serve.json ./
 
 EXPOSE 3001
 
-CMD ["serve", "-s", "dist", "-l", "3001"]
+CMD ["serve", "-s", "dist", "-l", "3001", "-c", "/app/serve.json"]
