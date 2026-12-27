@@ -28,16 +28,10 @@ jobs:
           unset SSH_KEY
           echo '2.59.41.26 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICO9yjKldIGruwCJAn3nbW1Eu4QrtmJ0022tLQXZQdsc' > "$d/known_hosts"
           remote() { ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$d/known_hosts" -o ConnectTimeout=10 -i "$d/key" root@2.59.41.26 "$@"; }
+          git archive --format=tar.gz HEAD call-browser > "$d/src.tgz"
           remote 'set -eu
-          cd /home/whithin-messenger
-          free -m | head -2
-          docker compose ps --services --status running
-          docker inspect --format "{{range \$k, \$v := .NetworkSettings.Networks}}{{println \$k}}{{end}}" "$(docker compose ps -q backend)"
-          ls server/src/server.js
-          grep -Ec "const rooms = new Map|const peers = new Map|app.get.*health" server/src/server.js
-          docker compose exec -T voice-server node -v
-          for f in $(find WhithinMessenger.Client/src -name ChatVoiceCall.jsx -o -name VoiceCallView.jsx -o -name ChatRoom.jsx);do echo "$f $(tr -d "\r" < "$f"|sha256sum|cut -c1-10)";done
-          curl -s -w "%{http_code}" -o /dev/null https://registry-1.docker.io/v2/
-          echo
-          curl -s -w "%{http_code}" -o /dev/null https://deb.debian.org/debian/
-          echo'
+          stage=$(mktemp -d /tmp/whithin-chrome.XXXXXXXX)
+          trap '\''rm -rf -- "$stage"'\'' EXIT
+          tar -xzf - -C "$stage"
+          docker build -t whithin-call-browser:1 "$stage/call-browser" > "$stage/build.log" 2>&1 || { tail -12 "$stage/build.log"; exit 1; }
+          docker run --rm --network none whithin-call-browser:1 chromium --version' < "$d/src.tgz"
