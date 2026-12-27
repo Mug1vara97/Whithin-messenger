@@ -1,0 +1,32 @@
+x-runtime: &runtime
+  image: whithin-call-browser:1
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=400m,mode=1777"]
+  volumes: ["./:/opt/call:ro"]
+  logging:
+    options: {max-size: "5m", max-file: "2"}
+services:
+  call-gateway:
+    <<: *runtime
+    command: ["python","-u","gateway.py"]
+    networks: [app, private]
+    mem_limit: 240m
+    pids_limit: 80
+  call-engine:
+    <<: *runtime
+    networks: [private]
+    mem_limit: 1700m
+    cpus: 1.8
+    pids_limit: 360
+    shm_size: 256m
+networks:
+  app:
+    external: true
+    name: whithin-messenger_app-network
+  private:
+    internal: true
+
