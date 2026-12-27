@@ -4,7 +4,8 @@ namespace WhithinMessenger.Application.CommandsAndQueries.Messages.DeleteMessage
 
 public record DeleteMessageCommand(
     Guid MessageId,
-    Guid UserId
+    Guid UserId,
+    bool AutomaticExpiry = false
 ) : IRequest<DeleteMessageResult>;
 
 public record DeleteMessageResult

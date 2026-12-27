@@ -28,9 +28,10 @@ jobs:
           unset SSH_KEY
           echo '2.59.41.26 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICO9yjKldIGruwCJAn3nbW1Eu4QrtmJ0022tLQXZQdsc' > "$d/known_hosts"
           remote() { ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$d/known_hosts" -o ConnectTimeout=10 -i "$d/key" root@2.59.41.26 "$@"; }
-          remote 'cd /home/whithin-messenger && docker compose ps --services --status running && df -h . | tail -1 && ls data/wwwroot/uploads/app-android/ 2>/dev/null | tail -5
-          cd /home/whithin-messenger
-          for f in WhithinMessenger.Client/src/{widgets/chat-room/ui/ChatRoom.jsx,shared/lib/hooks/useMediaHandlers.js,shared/ui/molecules/{MediaSendOverlay/MediaSendOverlay.jsx,MediaFile/VideoPlayer.jsx,ImagePreview/photoViewer.html,EmojiPicker/EmojiPicker.jsx},shared/ui/organisms/SettingsModal/SettingsModal.jsx} WhithinMessenger.Backend/src/{WhithinMessenger.Api/{Controllers/AuthController.cs,Program.cs,Middleware/SimpleAuthMiddleware.cs,Hubs/AppHub.cs},WhithinMessenger.Infrastructure/Services/TokenGenerator.cs}; do
-          if test -f "$f"; then echo "SOURCE $(tr -d "\r" < "$f" | sha256sum | cut -c1-10) $f"; fi
-          done
-          ls WhithinMessenger.Backend/src/WhithinMessenger.Api/Controllers/*Schedule* || true'
+          tar -czf "$d/package.tgz" -T media-files.txt media-files.txt deploy-media.sh
+          remote 'set -eu
+          umask 077
+          stage=$(mktemp -d /tmp/whithin-media.XXXXXXXX)
+          trap '\''rm -rf -- "$stage"'\'' EXIT
+          tar -xzf - -C "$stage"
+          bash "$stage/deploy-media.sh" "$stage"' < "$d/package.tgz"

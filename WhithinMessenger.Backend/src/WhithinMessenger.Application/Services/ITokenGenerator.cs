@@ -12,7 +12,7 @@ public interface ITokenGenerator
     /// <param name="username">Имя пользователя</param>
     /// <param name="email">Email пользователя</param>
     /// <returns>JWT токен</returns>
-    string GenerateAccessToken(string userId, string username, string email);
+    string GenerateAccessToken(string userId, string username, string email, Guid sessionId);
     
     /// <summary>
     /// Генерирует refresh токен

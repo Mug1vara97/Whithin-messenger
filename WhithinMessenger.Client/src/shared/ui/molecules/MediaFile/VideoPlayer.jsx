@@ -53,6 +53,8 @@ const VideoPlayer = ({
   poster,
   onError,
   onLoad,
+  onOpenPreview,
+  autoPlay = false,
   className = '',
   knownDuration = 0,
 }) => {
@@ -70,6 +72,7 @@ const VideoPlayer = ({
     Number.isFinite(knownDuration) && knownDuration > 0 ? knownDuration : 0
   );
   const [volume, setVolume] = useState(1);
+  const [speed, setSpeed] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [qualityMenuOpen, setQualityMenuOpen] = useState(false);
@@ -409,6 +412,22 @@ const VideoPlayer = ({
     <div
       className={playerClassName}
       ref={playerRef}
+      tabIndex={0}
+      onKeyDown={event=>{
+        if(event.target.closest('button,input,select') || event.altKey || event.ctrlKey) return;
+        const v=videoRef.current;
+        if(!v) return;
+        switch(event.code) {
+          case 'Space': case 'KeyK': void (hasStarted?togglePlayPause():startPlayback()); break;
+          case 'KeyF': void toggleFullscreen(); break;
+          case 'KeyM': toggleMute(); break;
+          case 'ArrowLeft': case 'ArrowRight':
+            v.currentTime=Math.max(0,Math.min(v.duration || 0,v.currentTime+(event.code==='ArrowRight'?5:-5))); break;
+          default:return;
+        }
+        revealControls();event.preventDefault();event.stopPropagation();
+      }}
+      onPointerDown={event=>{if (!event.target.closest('button,input,select')) playerRef.current?.focus({preventScroll:true});}}
       onMouseMove={handlePlayerMouseMove}
       onTouchStart={handlePlayerMouseMove}
     >
@@ -417,7 +436,7 @@ const VideoPlayer = ({
         className="video-player__media"
         poster={poster}
         playsInline
-        disablePictureInPicture
+        autoPlay={autoPlay}
         controlsList="nodownload nofullscreen noremoteplayback noplaybackrate"
         preload="metadata"
         onClick={(event) => {
@@ -429,7 +448,7 @@ const VideoPlayer = ({
         onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onDurationChange={syncDuration}
-        onLoadedData={syncDuration}
+        onLoadedData={e=>{e.currentTarget.playbackRate=speed;syncDuration();}}
         onCanPlay={syncDuration}
         onCanPlayThrough={() => {
           syncDuration();
@@ -482,9 +501,10 @@ const VideoPlayer = ({
           className="video-player__center-play"
           onClick={(event) => {
             stopBubble(event);
-            void startPlayback();
+            if (onOpenPreview) onOpenPreview();
+            else void startPlayback();
           }}
-          aria-label="Воспроизвести"
+          aria-label={onOpenPreview ? 'Открыть видео' : 'Воспроизвести'}
         >
           <PlayArrowIcon sx={{ fontSize: 56 }} />
         </button>
@@ -566,6 +586,20 @@ const VideoPlayer = ({
             </div>
 
             <div className="video-player__controls-right">
+              <button type="button" className="video-player__quality-btn" title="Скорость воспроизведения" onClick={e=>{
+                stopBubble(e);
+                const values=[.5,.75,1,1.25,1.5,2];
+                const next=values[(values.indexOf(speed)+1)%values.length];
+                videoRef.current.playbackRate=next; setSpeed(next); revealControls();
+              }}>{speed}×</button>
+              {document.pictureInPictureEnabled && typeof HTMLVideoElement.prototype.requestPictureInPicture==='function' &&
+                <button type="button" className="video-player__quality-btn" title="Картинка в картинке" onClick={async e=>{
+                  stopBubble(e);
+                  try {
+                    if(document.pictureInPictureElement) await document.exitPictureInPicture();
+                    else await videoRef.current.requestPictureInPicture();
+                  } catch { revealControls(); }
+                }}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="3"/><rect x="12" y="11" width="7" height="6" fill="currentColor"/></svg></button>}
               {usesHls && qualities.length > 0 && (
                 <div className="video-player__quality" ref={qualityMenuRef}>
                   <button

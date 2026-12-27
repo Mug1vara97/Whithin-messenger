@@ -4,7 +4,7 @@ import { useClampedMenuPosition } from '../../../lib/hooks/useClampedMenuPositio
 import './ContextMenu.css';
 
 const SUBMENU_HIDE_DELAY_MS = 150;
-const SUBMENU_ESTIMATED_WIDTH = 220;
+const SUBMENU_ESTIMATED_WIDTH = 192;
 const VIEWPORT_PADDING = 8;
 
 const ContextMenuItem = ({ item, onClose }) => {
@@ -85,9 +85,14 @@ const ContextMenuItem = ({ item, onClose }) => {
   }, [submenuOpen, item.submenuItems]);
 
   const handleClick = () => {
-    if (item.disabled || hasSubmenu) return;
+    if (item.disabled) return;
+    if (hasSubmenu) {
+      openSubmenu();
+      requestAnimationFrame(() => submenuRef.current?.querySelector('button:not(:disabled)')?.focus());
+      return;
+    }
     item.onClick?.();
-    onClose();
+    if (!item.keepOpen) onClose();
   };
 
   const handleSubmenuItemClick = (subItem) => {
@@ -101,7 +106,16 @@ const ContextMenuItem = ({ item, onClose }) => {
       <div
         ref={submenuRef}
         data-context-menu-submenu="true"
-        className="context-menu-submenu context-menu-submenu--portal"
+        className="context-menu-submenu context-menu-submenu--portal whithin-menu"
+        role="menu"
+        aria-label={item.text}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            setSubmenuOpen(false);
+            itemRef.current?.focus();
+          } else navigateMenu(event);
+        }}
         style={{
           position: 'fixed',
           left: submenuPosition.left,
@@ -112,8 +126,9 @@ const ContextMenuItem = ({ item, onClose }) => {
         onMouseLeave={scheduleHideSubmenu}
       >
         {item.submenuItems.map((subItem, subIndex) => (
-          <div
+          <button
             key={`${item.text}-sub-${subIndex}`}
+            type="button" role="menuitem" disabled={subItem.disabled}
             className={`context-menu-item ${subItem.danger ? 'danger' : ''} ${subItem.disabled ? 'disabled' : ''}`}
             onClick={(event) => {
               event.stopPropagation();
@@ -122,7 +137,7 @@ const ContextMenuItem = ({ item, onClose }) => {
           >
             {subItem.icon && <span className="context-menu-icon">{subItem.icon}</span>}
             <span className="context-menu-text">{subItem.text}</span>
-          </div>
+          </button>
         ))}
       </div>,
       document.body,
@@ -131,7 +146,16 @@ const ContextMenuItem = ({ item, onClose }) => {
 
   return (
     <>
-      <div
+      <button
+        type="button" role="menuitem" disabled={item.disabled}
+        aria-haspopup={hasSubmenu ? 'menu' : undefined}
+        aria-expanded={hasSubmenu ? submenuOpen : undefined}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowRight' && hasSubmenu) {
+            event.preventDefault();
+            handleClick();
+          }
+        }}
         ref={itemRef}
         className={`context-menu-item ${item.danger ? 'danger' : ''} ${item.disabled ? 'disabled' : ''} ${hasSubmenu ? 'context-menu-item--submenu' : ''}`}
         onClick={handleClick}
@@ -139,18 +163,49 @@ const ContextMenuItem = ({ item, onClose }) => {
         onMouseLeave={hasSubmenu ? scheduleHideSubmenu : undefined}
       >
         {item.icon && <span className="context-menu-icon">{item.icon}</span>}
-        <span className="context-menu-text">{item.text}</span>
+        <span className="context-menu-text">
+          {item.text}
+          {item.subtext && <span className="context-menu-subtext">{item.subtext}</span>}
+        </span>
         {item.shortcut && <span className="context-menu-shortcut">{item.shortcut}</span>}
-        {item.subtext && <span className="context-menu-subtext">{item.subtext}</span>}
         {(item.hasSubmenu || hasSubmenu) && <span className="context-menu-chevron" aria-hidden>›</span>}
         {item.trailingBadge && (
           <span className="context-menu-badge">{item.trailingBadge}</span>
         )}
-      </div>
+      </button>
       {submenuNode}
     </>
   );
 };
+
+export function navigateMenu(event) {
+  const { key, currentTarget } = event;
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
+  const items = [...currentTarget.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+  if (!items.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const index = items.indexOf(document.activeElement);
+  const next = key === 'Home' ? 0 : key === 'End' ? items.length - 1
+    : key === 'ArrowDown' ? (index + 1) % items.length
+    : (index <= 0 ? items.length - 1 : index - 1);
+  items[next].focus();
+}
+
+export function useMenuFocus(open, menuRef) {
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const previous = document.activeElement;
+    const menu = menuRef.current;
+    menu?.focus({ preventScroll: true });
+    return () => {
+      const focused = document.activeElement;
+      if (focused === document.body || menu?.contains(focused) || focused?.closest('[data-context-menu-submenu]')) {
+        previous?.focus?.({ preventScroll: true });
+      }
+    };
+  }, [open, menuRef]);
+}
 
 const ContextMenu = ({
   isOpen,
@@ -176,22 +231,31 @@ const ContextMenu = ({
     };
 
     if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('pointerdown', handleClickOutside);
       document.addEventListener('keydown', handleEscape);
     }
 
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
   }, [isOpen, onClose]);
 
-  if (!isOpen || items.length === 0) return null;
+  const hasItems = items.length > 0;
+  useMenuFocus(isOpen && hasItems, menuRef);
+
+  if (!isOpen || !hasItems) return null;
 
   return createPortal(
     <div
       ref={menuRef}
-      className="context-menu"
+      className="context-menu whithin-menu"
+      role="menu"
+      aria-label="Действия"
+      tabIndex={-1}
+      onKeyDown={navigateMenu}
+      onClick={(event) => event.stopPropagation()}
+      onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
       style={{
         position: 'fixed',
         left: clampedPosition.x,

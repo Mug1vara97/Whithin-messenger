@@ -261,8 +261,8 @@ export const useMediaHandlers = (connection, chatId, userId, username) => {
   }, [uploadingFile]);
 
   const confirmMediaSend = useCallback(
-    async (caption) => {
-      const files = pendingMediaSend?.files;
+    async (caption, editedFiles) => {
+      const files = editedFiles ?? pendingMediaSend?.files;
       if (!files?.length) return;
       setPendingMediaSend(null);
       const success = await uploadFiles(files, caption);

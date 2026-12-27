@@ -69,6 +69,7 @@ builder.WebHost.ConfigureKestrel(options =>
 
 builder.Services.AddSignalR(options =>
 {
+    options.AddFilter<SessionFilter>();
     options.EnableDetailedErrors = true;
     options.MaximumReceiveMessageSize = 256 * 1024;
 });
@@ -96,7 +97,7 @@ builder.Services.AddCors(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
-builder.Services.AddDistributedMemoryCache(); // Fallback when no Redis connection is configured.
+builder.Services.AddDistributedMemoryCache();
 
 // Application-слой (NotificationService) работает с IHubContext<Hub>; отдаём ему единый AppHub.
 builder.Services.AddScoped<Microsoft.AspNetCore.SignalR.IHubContext<Microsoft.AspNetCore.SignalR.Hub>>(provider =>
@@ -145,6 +146,23 @@ builder.Services.AddAuthentication(options =>
     // Для SignalR
     options.Events = new JwtBearerEvents
     {
+        OnTokenValidated = async context =>
+        {
+            // Preserve the verified identity before legacy middleware populates Context.User.
+            if (Guid.TryParse(context.Principal?.FindFirst("UserId")?.Value, out var user))
+                context.HttpContext.Items["VerifiedHubUser"] = user;
+            var http = context.HttpContext;
+            if (!Guid.TryParse(context.Principal?.FindFirst("device_session")?.Value, out var sid)
+                || !await http.RequestServices.GetRequiredService<WithinDbContext>().RefreshTokens
+                    .AnyAsync(t => t.Id == sid && t.UserId == user && t.ExpirationDate > DateTimeOffset.UtcNow))
+            {
+                http.Items.Remove("VerifiedHubUser");
+                http.Items["InvalidSession"] = true;
+                context.Fail("Session expired");
+                return;
+            }
+            http.Items["DeviceSession"] = sid;
+        },
         OnMessageReceived = context =>
         {
             var accessToken = context.Request.Query["access_token"];
@@ -161,6 +179,8 @@ builder.Services.AddAuthentication(options =>
 builder.Services.AddAuthorization();
 
 
+builder.Services.AddHostedService<ScheduleWorker>();
+builder.Services.AddHostedService<ExpiryWorker>();
 var app = builder.Build();
 
 using (var scope = app.Services.CreateScope())
@@ -171,6 +191,18 @@ using (var scope = app.Services.CreateScope())
         var context = services.GetRequiredService<WithinDbContext>();
         
         await context.Database.MigrateAsync();
+        await context.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS wh_device(id uuid PRIMARY KEY REFERENCES "RefreshTokens"("Id") ON DELETE CASCADE, label text NOT NULL);
+            CREATE TABLE IF NOT EXISTS wh_reaction(message uuid REFERENCES "Messages"("Id") ON DELETE CASCADE, actor uuid, emoji text NOT NULL, PRIMARY KEY(message,actor,emoji));
+            CREATE TABLE IF NOT EXISTS wh_expiry(message uuid PRIMARY KEY REFERENCES "Messages"("Id") ON DELETE CASCADE, due timestamptz NOT NULL);
+            CREATE INDEX IF NOT EXISTS wh_expiry_due ON wh_expiry(due);
+            CREATE TABLE IF NOT EXISTS wh_page(chat uuid PRIMARY KEY REFERENCES "Chats"("Id") ON DELETE CASCADE, actor uuid, url text, stamp timestamptz NOT NULL);
+            ALTER TABLE wh_page ADD COLUMN IF NOT EXISTS previous text[] NOT NULL DEFAULT ARRAY[]::text[];
+            ALTER TABLE wh_page ADD COLUMN IF NOT EXISTS following text[] NOT NULL DEFAULT ARRAY[]::text[];
+            CREATE TABLE IF NOT EXISTS wh_schedule(id uuid PRIMARY KEY, owner uuid, chat uuid, body text, due timestamptz, failed boolean DEFAULT false);
+            CREATE INDEX IF NOT EXISTS wh_due ON wh_schedule(due) WHERE NOT failed;
+            CREATE TABLE IF NOT EXISTS wh_history(chat uuid, generation uuid, revision bigint, actor text, action text, stamp timestamptz DEFAULT now(), PRIMARY KEY(chat,generation,revision));
+            """);
         await SavedMessagesChatTypeDataFix.ApplyAsync(context);
         try
         {
@@ -200,6 +232,17 @@ app.UseHttpsRedirection();
 
 // JWT Authentication
 app.UseAuthentication();
+app.Use(async (http, next) =>
+{
+    if (http.Items.ContainsKey("InvalidSession") &&
+        !http.Request.Path.StartsWithSegments("/api/auth/refresh") &&
+        !http.Request.Path.StartsWithSegments("/api/auth/login"))
+    {
+        http.Response.StatusCode = 401;
+        return;
+    }
+    await next();
+});
 app.UseAuthorization();
 
 // Custom auth middleware for setting HttpContext.Items

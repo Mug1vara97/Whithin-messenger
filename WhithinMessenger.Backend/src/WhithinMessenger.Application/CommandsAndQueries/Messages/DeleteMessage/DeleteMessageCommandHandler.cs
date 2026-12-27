@@ -70,7 +70,7 @@ public class DeleteMessageCommandHandler : IRequestHandler<DeleteMessageCommand,
 
             if (chat?.ServerId != null)
             {
-                var preview = string.IsNullOrWhiteSpace(message.Content)
+                var preview = request.AutomaticExpiry ? "Автоудаление по таймеру" : string.IsNullOrWhiteSpace(message.Content)
                     ? "Сообщение без текста"
                     : (message.Content.Length > 80 ? message.Content[..80] + "…" : message.Content);
 

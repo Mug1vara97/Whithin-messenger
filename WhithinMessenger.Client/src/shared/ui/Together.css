@@ -1,0 +1,13 @@
+.wh-device,.wh-react {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wh-device {justify-content:space-between;padding:8px 0}
+.wh-device small,.wh-react small {opacity:.78}
+.wh-react button {border:1px solid transparent;border-radius:12px;background:rgba(127,134,160,.15);color:inherit;cursor:pointer;padding:2px 7px}
+.wh-react button[aria-pressed=true],.wh-react button:hover {border-color:#838cff;background:rgba(100,110,255,.2)}
+.wh-react .wh-plus:only-child {position:absolute;right:8px;top:2px;opacity:0}
+.message:hover .wh-plus,.wh-react .wh-plus:focus {opacity:1}
+@media (hover:none) {.wh-react .wh-plus:only-child {position:static;opacity:1}}
+
+.wh-react .wh-plus {align-items:center;display:inline-flex}
+.wh-reaction-grid {display:grid;grid-template-columns:repeat(6,40px);gap:2px;margin-bottom:8px}
+.wh-reaction-grid button,.wh-react button[aria-pressed],.emoji-picker button.emoji-picker__emoji {font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',emoji;font-variant-emoji:emoji;font-weight:400;text-transform:none;letter-spacing:normal}
+.wh-reaction-grid button {font-size:23px;border-radius:12px}

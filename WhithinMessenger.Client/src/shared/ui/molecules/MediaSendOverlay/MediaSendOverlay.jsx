@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import MediaStudio from './MediaStudio';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
 import {
   buildMediaPreviewItems,
@@ -12,17 +13,19 @@ const MediaSendOverlay = ({
   onCancel,
   onSend,
 }) => {
+  const [draft,setDraft] = useState(files);
+  const [editing,edit] = useState(null);
   const [caption, setCaption] = useState('');
   const [previewItems, setPreviewItems] = useState([]);
   const previewItemsRef = useRef([]);
 
   useLayoutEffect(() => {
-    const nextItems = files.length ? buildMediaPreviewItems(files) : [];
+    const nextItems = draft.length ? buildMediaPreviewItems(draft) : [];
 
     revokeMediaPreviewItems(previewItemsRef.current);
     previewItemsRef.current = nextItems;
     setPreviewItems(nextItems);
-  }, [files]);
+  }, [draft]);
 
   useEffect(
     () => () => {
@@ -34,6 +37,10 @@ const MediaSendOverlay = ({
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (editing !== null) {
+        if (event.key === 'Escape') edit(null);
+        return;
+      }
       if (event.key === 'Escape') {
         onCancel?.();
         return;
@@ -42,16 +49,16 @@ const MediaSendOverlay = ({
       if (
         event.key === 'Enter'
         && !event.shiftKey
-        && !event.nativeEvent.isComposing
+        && !event.isComposing && !event.target.closest?.("button")
         && event.target?.id !== 'media-send-caption'
       ) {
         event.preventDefault();
-        onSend?.(caption.trim());
+        onSend?.(caption.trim(),draft);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onCancel, onSend, caption]);
+  }, [onCancel, onSend, caption, draft, editing]);
 
   if (!files.length) return null;
 
@@ -60,13 +67,13 @@ const MediaSendOverlay = ({
 
   const handleSubmit = (event) => {
     event.preventDefault();
-    onSend?.(caption.trim());
+    onSend?.(caption.trim(),draft);
   };
 
   const handleCaptionKeyDown = (event) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    onSend?.(caption.trim());
+    onSend?.(caption.trim(),draft);
   };
 
   const handleBackdropClick = (event) => {
@@ -138,6 +145,15 @@ const MediaSendOverlay = ({
           ) : null}
         </div>
 
+        <div className="wh-edit-list">
+          {previewItems.map((item,index)=>(item.isVideo || (item.isImage && item.file.type!=='image/gif')) &&
+            <button type="button" key={index} onClick={e=>{
+              e.currentTarget.closest('.media-send-modal').querySelectorAll('video').forEach(v=>v.pause());
+              edit(index);
+            }}>Изменить {item.isVideo?'видео':'фото'}{single?'':' '+(index+1)}</button>)}
+        </div>
+        {editing !== null && <MediaStudio item={previewItems[editing]} close={()=>edit(null)}
+          done={file=>{setDraft(old=>old.map((f,i)=>i===editing?file:f));edit(null);}}/>}
         <form className="media-send-modal__body" onSubmit={handleSubmit}>
           <label className="media-send-modal__caption-label" htmlFor="media-send-caption">
             Подпись

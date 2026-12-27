@@ -64,13 +64,13 @@ public class AuthController : ControllerBase
             await CleanupExpiredRefreshTokensAsync(result.User.Id);
 
             // Генерируем JWT токен
+            var sessionId = Guid.NewGuid();
             var token = _tokenGenerator.GenerateAccessToken(
                 result.User.Id.ToString(), 
                 result.User.UserName ?? "", 
-                result.User.Email ?? ""
-            );
+                result.User.Email ?? "", sessionId);
 
-            var refreshToken = await CreateRefreshTokenAsync(result.User.Id);
+            var refreshToken = await CreateRefreshTokenAsync(result.User.Id, sessionId);
             
             return Ok(new { 
                 Message = "Успешный вход",
@@ -329,12 +329,12 @@ public class AuthController : ControllerBase
 
         await CleanupExpiredRefreshTokensAsync(user.Id);
 
+        var deviceId = Guid.NewGuid();
         var token = _tokenGenerator.GenerateAccessToken(
             user.Id.ToString(),
             user.UserName ?? string.Empty,
-            user.Email ?? string.Empty
-        );
-        var refreshToken = await CreateRefreshTokenAsync(user.Id);
+            user.Email ?? string.Empty, deviceId);
+        var refreshToken = await CreateRefreshTokenAsync(user.Id, deviceId);
 
         QrLoginSessions.TryRemove(sessionId, out _);
 
@@ -410,15 +410,20 @@ public class AuthController : ControllerBase
 
         var user = existingRefreshToken.User;
 
-        _dbContext.RefreshTokens.Remove(existingRefreshToken);
+        var sessionId = existingRefreshToken.Id;
+        var newRefreshToken = _tokenGenerator.GenerateRefreshToken();
+        var expires = DateTimeOffset.UtcNow.AddDays(JwtSettings.RefreshTokenExpirationDays);
+        var rotated = await _dbContext.RefreshTokens
+            .Where(t => t.Id == sessionId && t.Token == request.RefreshToken)
+            .ExecuteUpdateAsync(set => set.SetProperty(t => t.Token, newRefreshToken)
+                .SetProperty(t => t.ExpirationDate, expires));
+        if (rotated != 1) return Unauthorized();
         await CleanupExpiredRefreshTokensAsync(user.Id);
 
         var accessToken = _tokenGenerator.GenerateAccessToken(
             user.Id.ToString(),
             user.UserName ?? string.Empty,
-            user.Email ?? string.Empty
-        );
-        var newRefreshToken = await CreateRefreshTokenAsync(user.Id);
+            user.Email ?? string.Empty, sessionId);
 
         return Ok(new
         {
@@ -453,12 +458,12 @@ public class AuthController : ControllerBase
             return Unauthorized(new { Error = "User not found" });
         }
 
+        var sessionId = Guid.NewGuid();
         var accessToken = _tokenGenerator.GenerateAccessToken(
             user.Id.ToString(),
             user.UserName ?? string.Empty,
-            user.Email ?? string.Empty
-        );
-        var refreshToken = await CreateRefreshTokenAsync(user.Id);
+            user.Email ?? string.Empty, sessionId);
+        var refreshToken = await CreateRefreshTokenAsync(user.Id, sessionId);
 
         return Ok(new
         {
@@ -476,29 +481,15 @@ public class AuthController : ControllerBase
     [HttpPost("logout")]
     public async Task<IActionResult> Logout([FromBody] LogoutRequest? request = null)
     {
-        if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
+        Guid? id = HttpContext.Items["DeviceSession"] as Guid?;
+        if (id == null && !string.IsNullOrWhiteSpace(request?.RefreshToken))
+            id = await _dbContext.RefreshTokens.Where(t => t.Token == request.RefreshToken)
+                .Select(t => (Guid?)t.Id).SingleOrDefaultAsync();
+        if (id is Guid session)
         {
-            var refreshToken = await _dbContext.RefreshTokens
-                .FirstOrDefaultAsync(x => x.Token == request.RefreshToken);
-            if (refreshToken != null)
-            {
-                _dbContext.RefreshTokens.Remove(refreshToken);
-            }
+            await _dbContext.RefreshTokens.Where(t => t.Id == session).ExecuteDeleteAsync();
+            SessionFilter.Disconnect(session);
         }
-
-        var userId = User.FindFirst("UserId")?.Value;
-        if (Guid.TryParse(userId, out var parsedUserId))
-        {
-            var userTokens = await _dbContext.RefreshTokens
-                .Where(x => x.UserId == parsedUserId)
-                .ToListAsync();
-            if (userTokens.Count > 0)
-            {
-                _dbContext.RefreshTokens.RemoveRange(userTokens);
-            }
-        }
-
-        await _dbContext.SaveChangesAsync();
         return Ok(new { Message = "Успешный выход" });
     }
 
@@ -529,11 +520,11 @@ public class AuthController : ControllerBase
         });
     }
 
-    private async Task<string> CreateRefreshTokenAsync(Guid userId)
+    private async Task<string> CreateRefreshTokenAsync(Guid userId, Guid sessionId)
     {
         var refreshToken = new RefreshToken
         {
-            Id = Guid.NewGuid(),
+            Id = sessionId,
             Token = _tokenGenerator.GenerateRefreshToken(),
             UserId = userId,
             User = null!,
@@ -544,6 +535,14 @@ public class AuthController : ControllerBase
         _dbContext.RefreshTokens.Add(refreshToken);
         await _dbContext.SaveChangesAsync();
 
+        var agent = Request.Headers.UserAgent.ToString();
+        var label = agent.Contains("okhttp") ? "Android" :
+            (agent.Contains("Windows") ? "Windows" : agent.Contains("Android") ? "Android" :
+             agent.Contains("Macintosh") ? "macOS" : agent.Contains("Linux") ? "Linux" : "Устройство")
+            + (Request.Path.Value?.EndsWith("device-session") == true ? " · Плеер" :
+               agent.Contains("Edg/") ? " · Edge / WebView" : agent.Contains("Firefox/") ? " · Firefox" :
+               agent.Contains("Chrome/") ? " · Chromium" : "");
+        await _dbContext.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO wh_device(id,label) VALUES ({sessionId},{label})");
         return refreshToken.Token;
     }
 

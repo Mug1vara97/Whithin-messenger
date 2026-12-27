@@ -21,7 +21,7 @@ public class TokenGenerator : ITokenGenerator
         _jwtSettings = jwtSettings.Value;
     }
 
-    public string GenerateAccessToken(string userId, string username, string email)
+    public string GenerateAccessToken(string userId, string username, string email, Guid sessionId)
     {
         var tokenHandler = new JwtSecurityTokenHandler();
         var key = Encoding.UTF8.GetBytes(_jwtSettings.Key);
@@ -31,7 +31,7 @@ public class TokenGenerator : ITokenGenerator
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString()),
             new(JwtRegisteredClaimNames.Sub, username),
             new(JwtRegisteredClaimNames.Email, email),
-            new("UserId", userId),
+            new("UserId", userId), new("device_session", sessionId.ToString()),
             new("Username", username)
         ];
 

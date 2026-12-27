@@ -1,3 +1,4 @@
+import { MessageSlot } from './MessageSlot';
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
@@ -63,7 +64,7 @@ import { UserAvatar } from '../../../shared/ui';
 import { VoiceParticipantStatusIcons } from '../../../shared/ui/atoms/VoiceParticipantStatusIcons';
 import { ChatVoiceCall } from '../../../shared/ui/molecules';
 import { MemberListSidebar } from '../../../shared/ui/molecules/MemberListSidebar';
-import ContextMenu from '../../../shared/ui/molecules/ContextMenu/ContextMenu';
+import ContextMenu, { navigateMenu, useMenuFocus } from '../../../shared/ui/molecules/ContextMenu/ContextMenu';
 import { ResizableSidebarShell } from '../../../shared/ui/molecules/ResizableSidebarShell';
 import { memberListPanelWidthStorage } from '../../../shared/lib/utils/memberListPanelWidthStorage';
 import { useMembers } from '../../../entities/member/hooks';
@@ -97,6 +98,7 @@ import {
   CheckBoxOutlineBlank,
   CheckBox,
   CheckCircleOutlineTwoTone,
+  ArrowDownwardRounded,
   People,
 } from '@mui/icons-material';
 import {
@@ -117,6 +119,8 @@ import { inviteUserToServer } from '../../../shared/lib/utils/inviteUserToServer
 import { insertTextAtCursor } from '../../../shared/lib/utils/insertTextAtCursor';
 import { useUserBlocks } from '../../../shared/lib/contexts/UserBlockContext';
 import { muteChat, unmuteChat, isChatMuted } from '../../../shared/lib/utils/chatMuteStore';
+import Schedule from './Schedule';
+import { useTogether, MessageTools, SharedBrowser } from '../../../shared/ui/Together';
 import SendIcon from '../../../shared/ui/atoms/SendIcon';
 import StickerIcon from '../../../shared/ui/atoms/StickerIcon';
 import './ChatRoom.css';
@@ -150,7 +154,30 @@ function resizeMessageComposerTextarea(textarea) {
   textarea.style.overflowY = scrollHeight > MESSAGE_COMPOSER_MAX_HEIGHT_PX ? 'auto' : 'hidden';
 }
 
-const ChatRoom = ({ 
+function JumpToLatest({ containerRef, endRef, onJump }) {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const root = containerRef.current;
+    const end = endRef.current;
+    if (!root || !end) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      setVisible(!entry.isIntersecting);
+    }, { root, rootMargin: '0px 0px 48px' });
+    observer.observe(end);
+    return () => observer.disconnect();
+  }, [containerRef, endRef]);
+
+  if (!visible) return null;
+  return (
+    <button type="button" className="chat-jump-latest" onClick={onJump}
+      title="К последнему сообщению" aria-label="К последнему сообщению">
+      <ArrowDownwardRounded />
+    </button>
+  );
+}
+
+const ChatRoom = ({
   chatId, 
   groupName, 
   isServerChat = false, 
@@ -433,6 +460,7 @@ const ChatRoom = ({
   } = useContextMenu();
 
   const contextMenuRef = useRef(null);
+  useMenuFocus(contextMenu.visible && contextMenu.type === 'message', contextMenuRef);
   const contextMenuPosition = useClampedMenuPosition(
     contextMenu.visible && contextMenu.type === 'message',
     { x: contextMenu.x, y: contextMenu.y },
@@ -890,7 +918,7 @@ const ChatRoom = ({
   const openRoleModal = useCallback((member, x, y) => {
     setRoleModal({
       open: true,
-      x: Math.max(8, x - 230),
+      x,
       y,
       member,
     });
@@ -2117,6 +2145,7 @@ const ChatRoom = ({
   }, [newMessage, queueMediaSend, handleSendMessage, setNewMessage]);
 
 
+  const together = useTogether(chatId, messages);
   if (!chatId) {
     console.warn('SECURITY WARNING: ChatRoom rendered without chatId');
     return (
@@ -2148,6 +2177,7 @@ const ChatRoom = ({
           </div>
         </div>
         <div className="header-actions">
+          <SharedBrowser key={chatId} room={together} />
           {!isServerChat && !isSavedMessages && (isPrivateChat || isGroupChat) && !isCallActiveInThisChat && !hasJoinableCallInThisChat && (
             <button
               onClick={handleStartCall}
@@ -2365,227 +2395,228 @@ const ChatRoom = ({
           }
 
           const msg = item.message;
-          const isOwn = isMessageOwn(msg);
-          const avatarIdentity = resolveMessageAvatarIdentity(msg, serverMembers);
-          const isCallLog = isCallLogMessage(msg);
+          return <MessageSlot key={msg.messageId} id={`message-${msg.messageId}`} enabled={messages.length > 100}>
+            {() => {
+              const isOwn = isMessageOwn(msg);
+              const avatarIdentity = resolveMessageAvatarIdentity(msg, serverMembers);
+              const isCallLog = isCallLogMessage(msg);
 
-          if (isCallLog) {
-            return (
-              <div
-                key={msg.messageId}
-                id={`message-${msg.messageId}`}
-                className="message message--call-log"
-              >
-                <CallLogMessage message={msg} currentUserId={userId} />
-              </div>
-            );
-          }
-
-          const headerTime = formatDiscordMessageTimestamp(msg.createdAt);
-          const isStickerMessage = !msg.forwardedMessage && msg.contentType === 'sticker' && msg.sticker;
-          const isPollMessage = !msg.forwardedMessage && msg.contentType === 'poll' && msg.poll;
-          const hasTextContent = Boolean(msg.content?.trim()) && !isPollMessage;
-          const isForwardedSticker = msg.forwardedMessage?.contentType === 'sticker' && msg.forwardedMessage?.sticker;
-          const hasMedia = Boolean(msg.mediaFiles?.length);
-          const isMediaOnly = hasMedia && !hasTextContent && !msg.repliedMessage && !msg.forwardedMessage && !isStickerMessage;
-
-          const messageBody = (
-            <>
-                {msg.repliedMessage && (
-                  <div className="replied-message" onClick={() => scrollToMessage(msg.repliedMessage.messageId)}>
-                    <div className="replied-message-header">
-                      <strong>{msg.repliedMessage.senderUsername}</strong>
-                    </div>
-                    <div className="replied-message-content">
-                      <RepliedMedia 
-                        content={msg.repliedMessage.content} 
-                        mediaFiles={msg.repliedMessage.mediaFiles || []} 
-                      />
-                    </div>
+              if (isCallLog) {
+                return (
+                  <div
+                    key={msg.messageId}
+                    className="message message--call-log"
+                  >
+                    <CallLogMessage message={msg} currentUserId={userId} />
                   </div>
-                )}
-                {msg.forwardedMessage && (
-                  <>
-                    <div className="forwarded-message">
-                      <div className="forwarded-message-header">
-                        <span>Переслано от</span>
-                        <strong>{msg.forwardedMessage.senderUsername}</strong>
-                        <span>из</span>
-                        <strong>{msg.forwardedMessage.originalChatName}</strong>
+                );
+              }
+
+              const headerTime = formatDiscordMessageTimestamp(msg.createdAt);
+              const isStickerMessage = !msg.forwardedMessage && msg.contentType === 'sticker' && msg.sticker;
+              const isPollMessage = !msg.forwardedMessage && msg.contentType === 'poll' && msg.poll;
+              const hasTextContent = Boolean(msg.content?.trim()) && !isPollMessage;
+              const isForwardedSticker = msg.forwardedMessage?.contentType === 'sticker' && msg.forwardedMessage?.sticker;
+              const hasMedia = Boolean(msg.mediaFiles?.length);
+              const isMediaOnly = hasMedia && !hasTextContent && !msg.repliedMessage && !msg.forwardedMessage && !isStickerMessage;
+
+              const messageBody = (
+                <>
+                    {msg.repliedMessage && (
+                      <div className="replied-message" onClick={() => scrollToMessage(msg.repliedMessage.messageId)}>
+                        <div className="replied-message-header">
+                          <strong>{msg.repliedMessage.senderUsername}</strong>
+                        </div>
+                        <div className="replied-message-content">
+                          <RepliedMedia 
+                            content={msg.repliedMessage.content} 
+                            mediaFiles={msg.repliedMessage.mediaFiles || []} 
+                          />
+                        </div>
                       </div>
-                      <div className="forwarded-message-content">
-                        {isForwardedSticker ? (
-                          <div className="forwarded-message-media">
-                            <StickerMessage sticker={msg.forwardedMessage.sticker} />
+                    )}
+                    {msg.forwardedMessage && (
+                      <>
+                        <div className="forwarded-message">
+                          <div className="forwarded-message-header">
+                            <span>Переслано от</span>
+                            <strong>{msg.forwardedMessage.senderUsername}</strong>
+                            <span>из</span>
+                            <strong>{msg.forwardedMessage.originalChatName}</strong>
                           </div>
-                        ) : (
-                          <>
-                            {msg.forwardedMessage.content && (
-                              <div className="forwarded-message-text">
-                                <MessageMarkdown content={msg.forwardedMessage.content} />
+                          <div className="forwarded-message-content">
+                            {isForwardedSticker ? (
+                              <div className="forwarded-message-media">
+                                <StickerMessage sticker={msg.forwardedMessage.sticker} />
                               </div>
-                            )}
-                            {msg.forwardedMessage.mediaFiles?.length > 0 && (() => {
-                              const { visualMedia, voiceMedia, fileMedia } = categorizeMessageMedia(
-                                msg.forwardedMessage.mediaFiles
-                              );
-                              return (
-                                <>
-                                  {visualMedia.length >= 2 ? (
-                                    <div className="forwarded-message-media">
-                                      <MessageMediaAlbum
-                                        mediaFiles={visualMedia}
-                                        showTimeBadge={false}
-                                        onVideoClick={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
-                                      />
-                                    </div>
-                                  ) : (
-                                    visualMedia.length > 0 && (
-                                      <div className="forwarded-message-media">
-                                        {visualMedia.map((mediaFile) => (
-                                          <img
-                                            key={mediaFile.id}
-                                            src={buildMediaUrl(mediaFile.filePath)}
-                                            alt={mediaFile.originalFileName || mediaFile.fileName || 'Image'}
-                                            className="forwarded-message-image"
+                            ) : (
+                              <>
+                                {msg.forwardedMessage.content && (
+                                  <div className="forwarded-message-text">
+                                    <MessageMarkdown content={msg.forwardedMessage.content} />
+                                  </div>
+                                )}
+                                {msg.forwardedMessage.mediaFiles?.length > 0 && (() => {
+                                  const { visualMedia, voiceMedia, fileMedia } = categorizeMessageMedia(
+                                    msg.forwardedMessage.mediaFiles
+                                  );
+                                  return (
+                                    <>
+                                      {visualMedia.length >= 2 ? (
+                                        <div className="forwarded-message-media">
+                                          <MessageMediaAlbum
+                                            mediaFiles={visualMedia}
+                                            showTimeBadge={false}
                                           />
-                                        ))}
-                                      </div>
-                                    )
-                                  )}
-                                  {[...voiceMedia, ...fileMedia].map((mediaFile) => (
-                                    <div key={mediaFile.id} className="forwarded-message-media">
-                                      <MediaFile mediaFile={mediaFile} canDelete={false} />
-                                    </div>
-                                  ))}
-                                </>
-                              );
-                            })()}
-                          </>
+                                        </div>
+                                      ) : (
+                                        visualMedia.length > 0 && (
+                                          <div className="forwarded-message-media">
+                                            {visualMedia.map((mediaFile) => (
+                                              <img
+                                                key={mediaFile.id}
+                                                src={buildMediaUrl(mediaFile.filePath)}
+                                                alt={mediaFile.originalFileName || mediaFile.fileName || 'Image'}
+                                                className="forwarded-message-image"
+                                              />
+                                            ))}
+                                          </div>
+                                        )
+                                      )}
+                                      {[...voiceMedia, ...fileMedia].map((mediaFile) => (
+                                        <div key={mediaFile.id} className="forwarded-message-media">
+                                          <MediaFile mediaFile={mediaFile} canDelete={false} />
+                                        </div>
+                                      ))}
+                                    </>
+                                  );
+                                })()}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        {hasTextContent && (
+                          <div className="message-text">
+                            <MessageMarkdown content={msg.content} />
+                          </div>
                         )}
+                      </>
+                    )}
+                    {isStickerMessage && (
+                      <div className="message-media message-media--sticker">
+                        <StickerMessage sticker={msg.sticker} />
                       </div>
-                    </div>
-                    {hasTextContent && (
+                    )}
+
+                    {isPollMessage && (
+                      <PollMessage
+                        poll={msg.poll}
+                        onVote={(optionIds) => votePoll(msg.messageId, optionIds)}
+                      />
+                    )}
+
+                    {!msg.forwardedMessage && !isStickerMessage && !isPollMessage && !msg.mediaFiles?.length && hasTextContent && (
                       <div className="message-text">
                         <MessageMarkdown content={msg.content} />
                       </div>
                     )}
-                  </>
-                )}
-                {isStickerMessage && (
-                  <div className="message-media message-media--sticker">
-                    <StickerMessage sticker={msg.sticker} />
-                  </div>
-                )}
 
-                {isPollMessage && (
-                  <PollMessage
-                    poll={msg.poll}
-                    onVote={(optionIds) => votePoll(msg.messageId, optionIds)}
-                  />
-                )}
+                    {!msg.forwardedMessage && !isStickerMessage && !isPollMessage && msg.mediaFiles?.length > 0 && (
+                      <MessageMediaContent
+                        mediaFiles={msg.mediaFiles}
+                        timestamp={formatShortMessageTime(msg.createdAt)}
+                        renderCaption={
+                          hasTextContent
+                            ? () => <MessageMarkdown content={msg.content} />
+                            : null
+                        }
+                      />
+                    )}
+                </>
+              );
 
-                {!msg.forwardedMessage && !isStickerMessage && !isPollMessage && !msg.mediaFiles?.length && hasTextContent && (
-                  <div className="message-text">
-                    <MessageMarkdown content={msg.content} />
-                  </div>
-                )}
-                
-                {!msg.forwardedMessage && !isStickerMessage && !isPollMessage && msg.mediaFiles?.length > 0 && (
-                  <MessageMediaContent
-                    mediaFiles={msg.mediaFiles}
-                    timestamp={formatShortMessageTime(msg.createdAt)}
-                    onVideoClick={(url) => window.open(url, '_blank', 'noopener,noreferrer')}
-                    renderCaption={
-                      hasTextContent
-                        ? () => <MessageMarkdown content={msg.content} />
-                        : null
-                    }
-                  />
-                )}
-            </>
-          );
+              const isSelected = isMessageSelected(msg.messageId);
 
-          const isSelected = isMessageSelected(msg.messageId);
-
-          return (
-            <div
-              key={msg.messageId}
-              id={`message-${msg.messageId}`}
-              className={`message ${isOwn ? 'my-message' : 'user-message'} ${
-                isStickerMessage ? 'message--sticker' : ''
-              } ${isPollMessage ? 'message--poll' : ''} ${isMediaOnly ? 'message--media-only' : ''} ${
-                msg.isPinned ? 'message--pinned' : ''
-              } ${isSelectionMode ? 'message--selectable' : ''} ${
-                isSelected ? 'message--selected' : ''
-              }`}
-              onContextMenu={(e) => handleContextMenuClick(e, msg.messageId)}
-              onClick={(e) => handleMessageSelectToggle(e, msg.messageId)}
-            >
-              <div
-                className="message-avatar-wrap"
-                onContextMenu={(event) => handleAuthorContextMenu(event, msg)}
-              >
-                <UserAvatar
-                  displayName={avatarIdentity.displayName}
-                  login={avatarIdentity.login}
-                  avatarUrl={msg.avatarUrl}
-                  avatarColor={msg.avatarColor}
-                  avatarDecoration={msg.avatarDecoration}
-                  size={40}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (isSelectionMode) {
-                      handleMessageSelectToggle(event, msg.messageId);
-                      return;
-                    }
-                    handleOpenAuthorProfile(msg);
-                  }}
-                />
-              </div>
-              <div className="message-content">
-                <div className="message-header">
-                  <button
-                    type="button"
-                    className="message-username profile-open-trigger"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (isSelectionMode) {
-                        handleMessageSelectToggle(event, msg.messageId);
-                        return;
-                      }
-                      handleOpenAuthorProfile(msg);
-                    }}
+              return (
+                <div
+                  key={msg.messageId}
+                  className={`message ${isOwn ? 'my-message' : 'user-message'} ${
+                    isStickerMessage ? 'message--sticker' : ''
+                  } ${isPollMessage ? 'message--poll' : ''} ${isMediaOnly ? 'message--media-only' : ''} ${
+                    msg.isPinned ? 'message--pinned' : ''
+                  } ${isSelectionMode ? 'message--selectable' : ''} ${
+                    isSelected ? 'message--selected' : ''
+                  }`}
+                  onContextMenu={(e) => handleContextMenuClick(e, msg.messageId)}
+                  onClick={(e) => handleMessageSelectToggle(e, msg.messageId)}
+                >
+                  <div
+                    className="message-avatar-wrap"
                     onContextMenu={(event) => handleAuthorContextMenu(event, msg)}
                   >
-                    {msg.senderUsername}
-                  </button>
-                  {headerTime && (
-                    <span className="message-header-time">{headerTime}</span>
-                  )}
-                  {msg.isEdited && (
-                    <span className="message-edited">ред.</span>
-                  )}
-                  {isOwn && (
-                    <MessageStatusIndicator
-                      status={msg.status || MessageStatus.SENT}
-                      onLightBubble
+                    <UserAvatar
+                      displayName={avatarIdentity.displayName}
+                      login={avatarIdentity.login}
+                      avatarUrl={msg.avatarUrl}
+                      avatarColor={msg.avatarColor}
+                      avatarDecoration={msg.avatarDecoration}
+                      size={40}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (isSelectionMode) {
+                          handleMessageSelectToggle(event, msg.messageId);
+                          return;
+                        }
+                        handleOpenAuthorProfile(msg);
+                      }}
                     />
+                  </div>
+                  <div className="message-content">
+                    <div className="message-header">
+                      <button
+                        type="button"
+                        className="message-username profile-open-trigger"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (isSelectionMode) {
+                            handleMessageSelectToggle(event, msg.messageId);
+                            return;
+                          }
+                          handleOpenAuthorProfile(msg);
+                        }}
+                        onContextMenu={(event) => handleAuthorContextMenu(event, msg)}
+                      >
+                        {msg.senderUsername}
+                      </button>
+                      {headerTime && (
+                        <span className="message-header-time">{headerTime}</span>
+                      )}
+                      {msg.isEdited && (
+                        <span className="message-edited">ред.</span>
+                      )}
+                      {isOwn && (
+                        <MessageStatusIndicator
+                          status={msg.status || MessageStatus.SENT}
+                          onLightBubble
+                        />
+                      )}
+                    </div>
+                    {messageBody}
+                    {!isSelectionMode && <MessageTools room={together} id={msg.messageId} own={isOwn}/> }
+                  </div>
+                  {isSelectionMode && (
+                    <span className="message-select-toggle" aria-hidden="true">
+                      {isSelected ? (
+                        <CheckBox fontSize="small" />
+                      ) : (
+                        <CheckBoxOutlineBlank fontSize="small" />
+                      )}
+                    </span>
                   )}
                 </div>
-                {messageBody}
-              </div>
-              {isSelectionMode && (
-                <span className="message-select-toggle" aria-hidden="true">
-                  {isSelected ? (
-                    <CheckBox fontSize="small" />
-                  ) : (
-                    <CheckBoxOutlineBlank fontSize="small" />
-                  )}
-                </span>
-              )}
-            </div>
-          );
+              );
+            }}
+          </MessageSlot>;
         })}
 
         {/* Индикатор загрузки файла */}
@@ -2638,12 +2669,15 @@ const ChatRoom = ({
 
         <div ref={messagesEndRef} />
       </div>
+      <JumpToLatest key={chatId} containerRef={messagesContainerRef} endRef={messagesEndRef} onJump={scrollToBottom} />
       </div>
 
       {contextMenu.visible && contextMenu.type === 'message' && createPortal(
         <div
           ref={contextMenuRef}
-          className="context-menu"
+          className="context-menu whithin-menu" role="menu" aria-label="Действия с сообщением"
+          tabIndex={-1}
+          onKeyDown={navigateMenu}
           style={{
             position: 'fixed',
             left: `${contextMenuPosition.x}px`,
@@ -2654,7 +2688,7 @@ const ChatRoom = ({
         >
           <button
             onClick={() => handleReplyToMessage(messages.find(m => m.messageId === contextMenu.messageId))}
-            className="context-menu-button"
+            className="context-menu-button" role="menuitem"
           >
             <span className="context-menu-button-icon" aria-hidden="true">
               <ReplyOutlined fontSize="inherit" />
@@ -2665,7 +2699,7 @@ const ChatRoom = ({
             onClick={() => handleStartMessageSelection(
               messages.find((m) => m.messageId === contextMenu.messageId),
             )}
-            className="context-menu-button"
+            className="context-menu-button" role="menuitem"
           >
             <span className="context-menu-button-icon" aria-hidden="true">
               <CheckCircleOutlineTwoTone fontSize="inherit" />
@@ -2674,7 +2708,7 @@ const ChatRoom = ({
           </button>
           <button
             onClick={() => handleForwardMessage(messages.find(m => m.messageId === contextMenu.messageId))}
-            className="context-menu-button"
+            className="context-menu-button" role="menuitem"
           >
             <span className="context-menu-button-icon" aria-hidden="true">
               <ForwardOutlined fontSize="inherit" />
@@ -2695,7 +2729,7 @@ const ChatRoom = ({
                 {canCopyText && (
                   <button
                     onClick={() => void handleCopyMessageText(message)}
-                    className="context-menu-button"
+                    className="context-menu-button" role="menuitem"
                   >
                     <span className="context-menu-button-icon" aria-hidden="true">
                       <ContentCopy fontSize="inherit" />
@@ -2706,7 +2740,7 @@ const ChatRoom = ({
                 {canCopyImage && (
                   <button
                     onClick={() => void handleCopyMessageImage(message)}
-                    className="context-menu-button"
+                    className="context-menu-button" role="menuitem"
                   >
                     <span className="context-menu-button-icon" aria-hidden="true">
                       <ContentCopy fontSize="inherit" />
@@ -2717,7 +2751,7 @@ const ChatRoom = ({
                 {canCopyVideo && (
                   <button
                     onClick={() => void handleCopyMessageVideo(message)}
-                    className="context-menu-button"
+                    className="context-menu-button" role="menuitem"
                   >
                     <span className="context-menu-button-icon" aria-hidden="true">
                       <ContentCopy fontSize="inherit" />
@@ -2728,7 +2762,7 @@ const ChatRoom = ({
                 {canSaveAs && (
                   <button
                     onClick={() => void handleSaveMessageMedia(message)}
-                    className="context-menu-button"
+                    className="context-menu-button" role="menuitem"
                   >
                     <span className="context-menu-button-icon" aria-hidden="true">
                       <SaveAlt fontSize="inherit" />
@@ -2744,7 +2778,7 @@ const ChatRoom = ({
               onClick={() => {
                 void handleSaveToSaved(messages.find((m) => m.messageId === contextMenu.messageId));
               }}
-              className="context-menu-button"
+              className="context-menu-button" role="menuitem"
             >
               <span className="context-menu-button-icon" aria-hidden="true">
                 <BookmarkBorder fontSize="inherit" />
@@ -2765,7 +2799,7 @@ const ChatRoom = ({
                   }
                   closeContextMenu();
                 }}
-                className="context-menu-button"
+                className="context-menu-button" role="menuitem"
               >
                 <span className="context-menu-button-icon" aria-hidden="true">
                   <PushPin fontSize="inherit" />
@@ -2785,7 +2819,7 @@ const ChatRoom = ({
                   handleEditMessage(contextMenu.messageId, message?.content);
                   closeContextMenu();
                 }}
-                className="context-menu-button"
+                className="context-menu-button" role="menuitem"
               >
                 <span className="context-menu-button-icon" aria-hidden="true">
                   <EditOutlined fontSize="inherit" />
@@ -2795,18 +2829,21 @@ const ChatRoom = ({
             );
           })()}
           {contextMenu.canDelete && (
+            <>
+            <div className="context-menu-separator" role="separator" />
             <button
               onClick={() => {
                 handleDeleteMessage(contextMenu.messageId);
                 closeContextMenu();
               }}
-              className="context-menu-button danger"
+              className="context-menu-button danger" role="menuitem"
             >
               <span className="context-menu-button-icon" aria-hidden="true">
                 <DeleteOutline fontSize="inherit" />
               </span>
               Удалить
             </button>
+            </>
           )}
         </div>,
         document.body,
@@ -2963,6 +3000,7 @@ const ChatRoom = ({
             />
 
             <div className="chat-composer__actions">
+              {!editingMessageId && !replyingToMessage && canSend && <Schedule key={chatId} chat={chatId} text={newMessage} clear={()=>{setNewMessage('');handleComposerTextChange('')}}/>}
               {showSendAction ? (
                 <button
                   type="submit"

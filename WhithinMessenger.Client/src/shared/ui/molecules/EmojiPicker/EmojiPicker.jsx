@@ -24,6 +24,8 @@ const EmojiPicker = ({ open = true, embedded = false, onClose, onEmojiSelect }) 
     });
   }, [embedded, open]);
 
+  const [tone,setTone] = useState('');
+  const toneable = /^(?:👍|👎|👋|👏|🙌|🤝|🙏|👌|🤌|🤏|✌|🤞|🤟|🤘|🤙|👈|👉|👆|👇|☝|✋|🤚|🖐|🖖|💪|✊|👊|🤛|🤜|🫶)️?$/u;
   const categories = useMemo(() => {
     const items = [...DEFAULT_EMOJI_CATEGORIES];
     if (recentEmojis.length > 0) {
@@ -85,9 +87,13 @@ const EmojiPicker = ({ open = true, embedded = false, onClose, onEmojiSelect }) 
 
   const emojiGrid = (
     <div className="emoji-picker__grid" role="listbox" aria-label={activeCategory?.label}>
-      {activeCategory?.emojis?.map((emoji) => (
+      {activeCategory?.emojis.some(e=>toneable.test(e)) && <div style={{gridColumn:'1/-1',display:'flex',justifyContent:'center'}}>
+        {['','🏻','🏼','🏽','🏾','🏿'].map(t=><button type="button" className="emoji-picker__emoji" aria-pressed={tone===t}
+          key={t} title="Оттенок кожи" onClick={()=>setTone(t)} style={{background:t===tone?'#7486ec44':undefined}}>👋{t}</button>)}
+      </div>}
+      {activeCategory?.emojis?.map(e=>tone && toneable.test(e)?e.replace('️','')+tone:e).map((emoji,index) => (
         <button
-          key={`${activeCategory.id}-${emoji}`}
+          key={`${activeCategory.id}-${emoji}-${index}`}
           type="button"
           className="emoji-picker__emoji"
           onClick={() => handleEmojiClick(emoji)}

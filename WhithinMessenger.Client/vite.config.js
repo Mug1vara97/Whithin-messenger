@@ -49,6 +49,10 @@ export default defineConfig(({ mode }) => {
     build: {
       target: 'esnext',
       rollupOptions: {
+      input: {
+        index: path.resolve(__dirname, 'index.html'),
+        mediaViewer: path.resolve(__dirname, 'media-viewer.html'),
+      },
         output: {
           assetFileNames: (assetInfo) => {
             if (assetInfo.name.endsWith('.worklet.js')) {
