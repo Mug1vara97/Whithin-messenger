@@ -54,7 +54,15 @@ trap rollback ERR
 while IFS= read -r f; do
   install -D -m 644 "$stage/$f" "$f"
 done < "$stage/call-files.txt"
-docker compose build backend client voice-server > "$backup/build.log" 2>&1 || {
+# Reuse the installed voice runtime and dependencies without reinstalling its obsolete build toolchain.
+voice_id=$(docker compose ps -q voice-server)
+voice_tag=$(docker inspect --format '{{.Config.Image}}' "$voice_id")
+docker image tag "$(docker inspect --format '{{.Image}}' "$voice_id")" whithin-voice-before-browser:local
+mkdir -p "$stage/voice"
+cp server/src/server.js server/src/membership.js "$stage/voice/"
+printf '%s\n' 'FROM whithin-voice-before-browser:local' 'COPY server.js membership.js /app/src/' 'RUN node --check /app/src/server.js && node --check /app/src/membership.js' > "$stage/voice/Dockerfile"
+docker build --pull=false -t "$voice_tag" "$stage/voice"
+docker compose build backend client > "$backup/build.log" 2>&1 || {
   grep -Ei 'error CS|error during build|could not resolve|not exported|failed to solve' "$backup/build.log" | cut -c1-220 | tail -10 || true
   false
 }

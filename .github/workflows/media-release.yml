@@ -28,16 +28,6 @@ jobs:
           unset SSH_KEY
           echo '2.59.41.26 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICO9yjKldIGruwCJAn3nbW1Eu4QrtmJ0022tLQXZQdsc' > "$d/known_hosts"
           remote() { ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$d/known_hosts" -o ConnectTimeout=10 -i "$d/key" root@2.59.41.26 "$@"; }
-          git archive --format=tar.gz HEAD call-browser > "$d/src.tgz"
-          remote 'set -eu
-          mkdir -p /home/whithin-browser
-          cd /home/whithin-browser
-          tar -xzf - --strip-components=1
-          chmod 755 .
-          chmod 644 *.py
-          docker compose up -d --force-recreate
-          sleep 4
-          docker compose exec -T call-gateway python smoke.py || { docker compose logs --tail 15; exit 1; }' < "$d/src.tgz"
           tar -czf "$d/package.tgz" -T call-files.txt call-files.txt deploy-call.sh
           remote 'set -eu
           umask 077
