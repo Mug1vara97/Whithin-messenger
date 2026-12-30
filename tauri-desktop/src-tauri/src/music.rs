@@ -613,6 +613,10 @@ impl MusicService {
                 self.resolve_rustypipe(video_id).await?
             }
         };
+        self.cache_stream(video_id, audio).await
+    }
+
+    async fn cache_stream(&self, video_id: &str, audio: ResolvedAudio) -> Result<ResolvedAudio, String> {
         let mut resolved = self.resolved.lock().await;
         resolved.retain(|_, a| a.expires > Instant::now());
         resolved.insert(video_id.to_string(), audio.clone());
@@ -682,7 +686,6 @@ impl MusicService {
         let format = audio_formats()
             .filter(|f| f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/mp4")))
             .max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0))
-            .or_else(|| audio_formats().max_by_key(|f| f["bitrate"].as_u64().unwrap_or(0)))
             .ok_or_else(|| "unavailable:no audio stream".to_string())?;
         let lifetime = data["expiresInSeconds"]
             .as_str()
@@ -713,7 +716,6 @@ impl MusicService {
         let m4a = StreamFilter::new().audio_formats([AudioFormat::M4a]);
         let stream = player
             .select_audio_stream(&m4a)
-            .or_else(|| player.select_audio_stream(&StreamFilter::new()))
             .ok_or_else(|| "unavailable:no audio stream".to_string())?;
         let lifetime = Duration::from_secs(player.expires_in_seconds as u64).saturating_sub(URL_SAFETY_MARGIN);
         Ok(ResolvedAudio {
@@ -865,10 +867,21 @@ impl MusicService {
             });
         }
         let video_id = self.youtube_id(track_id).await?;
-        if fresh {
-            self.forget(&video_id).await;
-        }
-        let audio = self.current_stream(&video_id).await?;
+        // A valid metadata response can still point to a rejected stream.
+        // On recovery try the existing secondary resolver before repeating it.
+        let audio = if fresh {
+            let previous = self.resolved.lock().await.remove(&video_id);
+            if previous.is_some_and(|a| a.user_agent == VISIONOS_USER_AGENT) {
+                match self.resolve_rustypipe(&video_id).await {
+                    Ok(audio) => self.cache_stream(&video_id, audio).await?,
+                    Err(_) => self.resolve(&video_id).await?,
+                }
+            } else {
+                self.resolve(&video_id).await?
+            }
+        } else {
+            self.current_stream(&video_id).await?
+        };
         Ok(PlaybackStream { url: audio.url, user_agent: audio.user_agent, size: audio.size, mime: audio.mime })
     }
 

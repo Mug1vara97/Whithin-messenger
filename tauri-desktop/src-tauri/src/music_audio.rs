@@ -509,7 +509,7 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                                 .with_mime_type(&mime)
                                 .with_gapless(true)
                                 .build()
-                                .map_err(|e| format!("decode:{e}")),
+                                .map_err(|e| download.error().unwrap_or_else(|| format!("decode:{e}"))),
                             Err(e) => Err(e),
                         };
                         let _ = tx.send(match result {
@@ -898,7 +898,7 @@ impl Download {
             if self.cancelled.load(Ordering::Relaxed) {
                 return Err("cancelled".to_string());
             }
-            if let Some(total) = buffer.total {
+            if let Some(total) = buffer.total.filter(|_| !buffer.bytes.is_empty()) {
                 return Ok(total);
             }
             if buffer.done {
@@ -954,5 +954,31 @@ impl Seek for StreamReader {
         }
         self.pos = target as u64;
         Ok(self.pos)
+    }
+}
+
+#[cfg(test)]
+mod playback_start_tests {
+    use super::*;
+
+    #[test]
+    fn known_size_does_not_mask_first_chunk_rejection() {
+        let download = Arc::new(Download {
+            buffer: Mutex::new(Buffer { total: Some(4096), ..Default::default() }),
+            changed: Condvar::new(),
+            cancelled: AtomicBool::new(false),
+            waiting: AtomicBool::new(false),
+        });
+        let worker = download.clone();
+        let task = std::thread::spawn(move || worker.wait_total());
+        std::thread::sleep(Duration::from_millis(30));
+        download.buffer.lock().unwrap().error = Some("upstream:403".into());
+        download.changed.notify_all();
+        assert_eq!(task.join().unwrap().unwrap_err(), "upstream:403");
+        let mut buffer = download.buffer.lock().unwrap();
+        buffer.error = None;
+        buffer.bytes.push(1);
+        drop(buffer);
+        assert_eq!(download.wait_total().unwrap(), 4096);
     }
 }
