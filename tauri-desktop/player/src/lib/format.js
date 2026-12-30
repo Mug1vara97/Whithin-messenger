@@ -40,6 +40,7 @@ export const ALBUM_KIND = { album: 'Альбом', single: 'Сингл', ep: 'EP
 
 export const describeError = (error) => {
   const text = String(error?.message || error || '');
+  if (text.startsWith('upstream:403')) return 'YouTube отклонил запрос аудио (HTTP 403)';
   if (text.startsWith('unavailable:')) return 'Трек недоступен';
   if (text.startsWith('network:')) return 'Нет соединения с YouTube';
   if (text.startsWith('output:')) return 'Нет устройства вывода звука';

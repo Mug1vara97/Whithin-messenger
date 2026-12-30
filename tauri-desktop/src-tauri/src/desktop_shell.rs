@@ -135,6 +135,7 @@ pub fn setup_tray(app: &AppHandle, state: &DesktopShellState) -> Result<(), Stri
     let show_i = item("show", "Показать", true)?;
     let hide_i = item("hide", "Скрыть", true)?;
     let update_i = item("check-update", "Проверить обновления", true)?;
+    crate::updater::register(update_i.clone());
     let quit_i = item("quit", "Выход", true)?;
     let menu = Menu::with_items(
         app,
@@ -180,7 +181,7 @@ pub fn setup_tray(app: &AppHandle, state: &DesktopShellState) -> Result<(), Stri
             "hide" => hide_main_window(app),
             "check-update" => crate::updater::check_now(app),
             "quit" => {
-                app.exit(0);
+                crate::updater::quit(app);
             }
             _ => {}
         })

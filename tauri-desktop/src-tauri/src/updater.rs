@@ -1,91 +1,212 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+use tauri::{menu::MenuItem, AppHandle, Emitter, Wry};
+use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
-use tauri::AppHandle;
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
-use tauri_plugin_updater::UpdaterExt;
+#[derive(Clone, Copy, Default, serde::Serialize)]
+#[serde(tag = "phase", rename_all = "lowercase")]
+pub enum Phase {
+    #[default]
+    Idle,
+    Checking,
+    Downloading {
+        percent: Option<u8>,
+    },
+    Ready,
+    Installing,
+}
 
-const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20);
-const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+struct Pending {
+    update: Update,
+    bytes: Vec<u8>,
+}
 
-static BUSY: AtomicBool = AtomicBool::new(false);
+static PHASE: Mutex<Phase> = Mutex::new(Phase::Idle);
+static PENDING: Mutex<Option<Pending>> = Mutex::new(None);
+static ITEM: OnceLock<MenuItem<Wry>> = OnceLock::new();
 
-/// Background checks: shortly after launch, then every few hours while the app keeps running in the tray.
+pub fn register(item: MenuItem<Wry>) {
+    let _ = ITEM.set(item);
+}
+
+#[tauri::command]
+pub fn desktop_update_status() -> Phase {
+    *PHASE.lock().unwrap()
+}
+
+fn publish(app: &AppHandle, phase: Phase) {
+    *PHASE.lock().unwrap() = phase;
+    let _ = app.emit("desktop-update", phase);
+    if let Some(item) = ITEM.get() {
+        let label = match phase {
+            Phase::Idle => "Проверить обновления".into(),
+            Phase::Checking => "Проверка обновлений…".into(),
+            Phase::Downloading { percent: Some(n) } => format!("Скачивание обновления · {n}%"),
+            Phase::Downloading { .. } => "Скачивание обновления…".into(),
+            Phase::Ready => "Обновить и перезапустить".into(),
+            Phase::Installing => "Установка обновления…".into(),
+        };
+        let _ = item.set_text(label);
+    }
+}
+
 pub fn spawn_periodic_check(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FIRST_CHECK_DELAY).await;
+        tokio::time::sleep(Duration::from_secs(8)).await;
         loop {
-            check(&app, false).await;
-            tokio::time::sleep(CHECK_INTERVAL).await;
+            let delay = if check(&app, false).await { 1800 } else { 300 };
+            tokio::time::sleep(Duration::from_secs(delay)).await;
         }
     });
 }
 
-/// Tray-triggered check that also reports "up to date" and errors.
 pub fn check_now(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move { check(&app, true).await });
-}
-
-async fn check(app: &AppHandle, manual: bool) {
-    if BUSY.swap(true, Ordering::SeqCst) {
+    if matches!(desktop_update_status(), Phase::Ready) {
+        install(app, true);
         return;
     }
-    let result = run(app, manual).await;
-    BUSY.store(false, Ordering::SeqCst);
-    if let Err(err) = result {
-        eprintln!("[updater] {err}");
-        if manual {
-            notify(app, "Не удалось проверить обновления", &err, MessageDialogKind::Error);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        check(&app, true).await;
+    });
+}
+
+async fn check(app: &AppHandle, manual: bool) -> bool {
+    {
+        let mut state = PHASE.lock().unwrap();
+        if !matches!(*state, Phase::Idle) {
+            return true;
+        }
+        *state = Phase::Checking;
+    }
+    publish(app, Phase::Checking);
+    match download(app).await {
+        Ok(Some(pending)) => {
+            *PENDING.lock().unwrap() = Some(pending);
+            publish(app, Phase::Ready);
+            true
+        }
+        Ok(None) => {
+            publish(app, Phase::Idle);
+            if manual {
+                notify(
+                    app,
+                    "Установлена последняя версия Whithin.",
+                    MessageDialogKind::Info,
+                );
+            }
+            true
+        }
+        Err(err) => {
+            eprintln!("[updater] {err}");
+            publish(app, Phase::Idle);
+            if manual {
+                notify(
+                    app,
+                    "Не удалось получить обновление. Попробуйте позже.",
+                    MessageDialogKind::Error,
+                );
+            }
+            false
         }
     }
 }
 
-async fn run(app: &AppHandle, manual: bool) -> Result<(), String> {
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
+async fn download(app: &AppHandle) -> Result<Option<Pending>, tauri_plugin_updater::Error> {
+    let Some(update) = app
+        .updater_builder()
+        .timeout(Duration::from_secs(180))
+        .build()?
         .check()
-        .await
-        .map_err(|e| e.to_string())?;
-    let Some(update) = update else {
-        if manual {
-            let text = format!("Установлена последняя версия Whithin ({}).", app.package_info().version);
-            notify(app, "Обновлений нет", &text, MessageDialogKind::Info);
-        }
-        return Ok(());
+        .await?
+    else {
+        return Ok(None);
     };
-
-    let text = format!(
-        "Доступна новая версия Whithin {}.\nСейчас установлена {}.\n\nУстановить обновление? Приложение перезапустится.",
-        update.version,
-        app.package_info().version
-    );
-    if !confirm(app, "Обновление Whithin", &text).await {
-        return Ok(());
-    }
-
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())?;
-    app.restart();
+    publish(app, Phase::Downloading { percent: None });
+    let mut received = 0u64;
+    let mut last = 0;
+    // The plugin verifies the signature before returning the bytes. Keep them in
+    // memory so a file on disk cannot be substituted between check and install.
+    let bytes = update
+        .download(
+            |size, total| {
+                received += size as u64;
+                if let Some(total) = total.filter(|n| *n > 0) {
+                    let n = (received.saturating_mul(100) / total).min(99) as u8;
+                    if n > last {
+                        last = n;
+                        publish(app, Phase::Downloading { percent: Some(n) });
+                    }
+                }
+            },
+            || {},
+        )
+        .await?;
+    Ok(Some(Pending { update, bytes }))
 }
 
-async fn confirm(app: &AppHandle, title: &str, text: &str) -> bool {
-    let (tx, rx) = tokio::sync::oneshot::channel();
+#[tauri::command]
+pub fn desktop_update_restart(app: AppHandle, window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        install(&app, true);
+    }
+}
+
+pub fn quit(app: &AppHandle) {
+    if matches!(desktop_update_status(), Phase::Ready) {
+        install(app, false);
+    } else if !matches!(desktop_update_status(), Phase::Installing) {
+        app.exit(0);
+    }
+}
+
+fn install(app: &AppHandle, restart: bool) {
+    {
+        let mut state = PHASE.lock().unwrap();
+        if !matches!(*state, Phase::Ready) {
+            return;
+        }
+        *state = Phase::Installing;
+    }
+    publish(app, Phase::Installing);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(pending) = PENDING.lock().unwrap().take() else {
+            publish(&app, Phase::Idle);
+            return;
+        };
+        let result = pending
+            .update
+            .clone()
+            .restart_after_install(restart)
+            .install(&pending.bytes);
+        match result {
+            Err(err) => {
+                eprintln!("[updater] install: {err}");
+                if !restart {
+                    app.exit(0);
+                    return;
+                }
+                *PENDING.lock().unwrap() = Some(pending);
+                publish(&app, Phase::Ready);
+                notify(
+                    &app,
+                    "Не удалось установить обновление. Повторите попытку.",
+                    MessageDialogKind::Error,
+                );
+            }
+            Ok(()) if restart => app.restart(),
+            Ok(()) => app.exit(0),
+        }
+    });
+}
+
+fn notify(app: &AppHandle, text: &str, kind: MessageDialogKind) {
     app.dialog()
         .message(text)
-        .title(title)
-        .kind(MessageDialogKind::Info)
-        .buttons(MessageDialogButtons::OkCancelCustom("Обновить".into(), "Позже".into()))
-        .show(move |accepted| {
-            let _ = tx.send(accepted);
-        });
-    rx.await.unwrap_or(false)
-}
-
-fn notify(app: &AppHandle, title: &str, text: &str, kind: MessageDialogKind) {
-    app.dialog().message(text).title(title).kind(kind).show(|_| {});
+        .title("Whithin")
+        .kind(kind)
+        .show(|_| {});
 }

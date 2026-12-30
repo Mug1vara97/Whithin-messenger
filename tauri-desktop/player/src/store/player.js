@@ -48,6 +48,7 @@ export const usePlayer = create((set, get) => ({
   repeat: 'off',
   error: null,
   radioLoading: false,
+  roomEnded: false,
 
   current() {
     const { queue, index } = get();
@@ -138,6 +139,7 @@ export const usePlayer = create((set, get) => ({
 
   async next(auto = false) {
     const { queue, index, repeat } = get();
+    if (get().source === 'voice-room') return get().halt();
     if (!queue.length) return;
     if (!auto) failures = 0;
     if (index + 1 < queue.length) {
@@ -235,7 +237,7 @@ export const usePlayer = create((set, get) => ({
   setVolume(value) {
     if (!Number.isFinite(value)) return;
     const volume = Math.min(Math.max(value, 0), 1);
-    localStorage.setItem(VOLUME_KEY, String(volume));
+    if (get().source !== 'voice-room') localStorage.setItem(VOLUME_KEY, String(volume));
     set({ volume });
     if (loaded !== null && hostLoading) engine.setVolume(volume);
   },
@@ -268,7 +270,7 @@ engine.subscribe((event) => {
     if (state.playing && !state.recover()) state.halt();
     return;
   }
-  if (event.token !== loadToken) return;
+  if (event.token !== loadToken || loaded === null) return;
 
   switch (event.event) {
     case 'loading':
@@ -300,7 +302,11 @@ engine.subscribe((event) => {
       pendingSeek = null;
       const expected = state.current()?.durationSeconds || state.duration || 0;
       if (expected && state.position < expected - EARLY_END_SECONDS && state.recover()) return;
-      if (state.repeat === 'one') state.load();
+      if (state.source === 'voice-room') {
+        store.setState({ roomEnded: true });
+        state.halt();
+      }
+      else if (state.repeat === 'one') state.load();
       else state.next(true);
       break;
     }

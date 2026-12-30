@@ -10,7 +10,7 @@
 
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use tauri::Emitter;
 
 use crate::music::MusicService;
+use crate::music_spectrum::{Spectrum, BANDS};
 
 pub const HOST_ARG: &str = "--music-audio-host";
 const EVENT: &str = "music-audio";
@@ -33,6 +34,55 @@ fn host_of(url: &str) -> Option<String> {
     url::Url::parse(url).ok()?.host_str().map(str::to_string)
 }
 const TICK: Duration = Duration::from_millis(250);
+const WAVEFORM_INTERVAL: Duration = Duration::from_millis(80);
+#[derive(Default)]
+struct SpectrumLevels {
+    bands: [AtomicU32; BANDS],
+}
+
+impl SpectrumLevels {
+    fn store(&self, values: [f32; BANDS]) {
+        for (band, value) in self.bands.iter().zip(values) {
+            band.store(value.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    fn load(&self) -> [f32; BANDS] {
+        std::array::from_fn(|index| f32::from_bits(self.bands[index].load(Ordering::Relaxed)))
+    }
+}
+
+struct MeteredSource<S> {
+    source: S,
+    levels: Arc<SpectrumLevels>,
+    spectrum: Spectrum,
+}
+
+impl<S: rodio::Source> Iterator for MeteredSource<S> {
+    type Item = rodio::Sample;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let sample = self.source.next()?;
+        if let Some(levels) = self.spectrum.push(sample) {
+            self.levels.store(levels);
+        }
+        Some(sample)
+    }
+}
+
+impl<S: rodio::Source> rodio::Source for MeteredSource<S> {
+    fn current_span_len(&self) -> Option<usize> { self.source.current_span_len() }
+    fn channels(&self) -> rodio::ChannelCount { self.source.channels() }
+    fn sample_rate(&self) -> rodio::SampleRate { self.source.sample_rate() }
+    fn total_duration(&self) -> Option<Duration> { self.source.total_duration() }
+
+    fn try_seek(&mut self, position: Duration) -> Result<(), rodio::source::SeekError> {
+        self.source.try_seek(position)?;
+        self.spectrum.reset();
+        self.levels.store([0.0; BANDS]);
+        Ok(())
+    }
+}
 
 // ---------------------------------------------------------------------------------------
 // App side
@@ -355,6 +405,7 @@ enum HostMessage {
 struct Track {
     token: u64,
     player: Arc<rodio::Player>,
+    levels: Arc<SpectrumLevels>,
     download: Arc<Download>,
     duration: f64,
     finished: bool,
@@ -421,13 +472,15 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
     let mut pending: Option<(u64, Arc<Download>, f64, u64)> = None;
     let mut volume: f32 = 1.0;
     let mut playing = false;
+    let mut last_time_message = Instant::now();
 
     loop {
-        let message = match rx.recv_timeout(TICK) {
+        let message = match rx.recv_timeout(WAVEFORM_INTERVAL) {
             Ok(m) => Some(m),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
+        let message_is_tick = message.is_none();
         match message {
             Some(HostMessage::Disconnected) => break,
             Some(HostMessage::Command(command)) => match command {
@@ -538,9 +591,14 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                 if !playing {
                     player.pause();
                 }
-                player.append(decoder);
+                let levels = Arc::new(SpectrumLevels::default());
+                let spectrum = Spectrum::new(
+                    rodio::Source::sample_rate(&decoder).get(),
+                    rodio::Source::channels(&decoder).get(),
+                );
+                player.append(MeteredSource { source: decoder, levels: levels.clone(), spectrum });
                 let mut next = Track {
-                    token, player, download, duration, finished: false,
+                    token, player, levels, download, duration, finished: false,
                     seek_id, seeking: false, queued_seek: None,
                 };
                 if start > 0.0 {
@@ -579,6 +637,13 @@ fn host_main(port: u16, token: &str) -> Result<(), String> {
                 }
                 continue;
             }
+            if playing && !t.download.is_waiting() && message_is_tick {
+                emit(json!({ "event": "waveform", "kind": "spectrum", "token": t.token, "levels": t.levels.load() }));
+            }
+            if last_time_message.elapsed() < TICK {
+                continue;
+            }
+            last_time_message = Instant::now();
             emit(json!({
                 "event": "time",
                 "token": t.token,

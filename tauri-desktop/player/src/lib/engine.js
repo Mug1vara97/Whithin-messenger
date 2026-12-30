@@ -8,7 +8,10 @@ import { invoke, listen } from './tauri';
 let token = 0;
 const subscribers = new Set();
 
-const dispatch = (event) => subscribers.forEach((fn) => fn(event));
+const dispatch = (event) => {
+  if (event.event === 'waveform' && event.token !== token) return;
+  subscribers.forEach((fn) => fn(event));
+};
 
 listen('music-audio', dispatch);
 

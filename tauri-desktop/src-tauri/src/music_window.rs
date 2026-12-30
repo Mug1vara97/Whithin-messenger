@@ -70,30 +70,37 @@ pub(crate) fn hide(app: &AppHandle) {
     emit_visibility(app, false);
 }
 
-/// `visible: None` toggles.
-#[tauri::command]
-pub async fn music_show(app: AppHandle, visible: Option<bool>) -> Result<bool, String> {
+fn create_player(app: &AppHandle) -> Result<Webview, String> {
     let window = app
         .get_window("main")
         .ok_or_else(|| "main window missing".to_string())?;
-    let target = visible.unwrap_or(!VISIBLE.load(Ordering::Relaxed));
-    if let Some(player) = app.get_webview(LABEL) {
-        set_visible(&app, &player, target)?;
-        return Ok(target);
-    }
-    if !target {
-        return Ok(false);
-    }
     let bounds = panel_bounds(&window)?;
     let builder = tauri::webview::WebviewBuilder::new(LABEL, crate::asset_url("music.html")?)
         .background_color(tauri::window::Color(0x1e, 0x1f, 0x22, 0xff));
-    let player = window
+    window
         .add_child(builder, bounds.position, bounds.size)
-        .map_err(|e| format!("Failed to open player: {e}"))?;
-    let _ = player.set_focus();
-    VISIBLE.store(true, Ordering::Relaxed);
-    emit_visibility(&app, true);
-    Ok(true)
+        .map_err(|e| format!("Failed to open player: {e}"))
+}
+
+#[tauri::command]
+pub async fn music_prepare_window(app: AppHandle) -> Result<(), String> {
+    if app.get_webview(LABEL).is_none() {
+        create_player(&app)?.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// `visible: None` toggles.
+#[tauri::command]
+pub async fn music_show(app: AppHandle, visible: Option<bool>) -> Result<bool, String> {
+    let target = visible.unwrap_or(!VISIBLE.load(Ordering::Relaxed));
+    let player = match app.get_webview(LABEL) {
+        Some(player) => player,
+        None if target => create_player(&app)?,
+        None => return Ok(false),
+    };
+    set_visible(&app, &player, target)?;
+    Ok(target)
 }
 
 fn theme_path(app: &AppHandle) -> Option<std::path::PathBuf> {

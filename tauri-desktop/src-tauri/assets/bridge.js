@@ -359,6 +359,32 @@
   function installPillNav(invoke, listen) {
     let section = 'site';
     let pillNav = null;
+    const updateButton = document.createElement('button');
+    updateButton.type = 'button';
+    updateButton.hidden = true;
+    updateButton.style.cssText = 'flex:none;margin-left:6px;border:0;border-radius:12px;padding:3px 9px;background:#156343;color:white;font:600 12px system-ui;cursor:pointer;-webkit-app-region:no-drag;white-space:nowrap';
+    const renderUpdate = ({ phase, percent }) => {
+      const ready = phase === 'ready';
+      updateButton.hidden = !['downloading', 'ready', 'installing'].includes(phase);
+      updateButton.disabled = !ready;
+      updateButton.style.cursor = ready ? 'pointer' : 'default';
+      updateButton.textContent = ready ? '↻ Обновить' : phase === 'installing' ? 'Установка…'
+        : percent == null ? 'Загрузка…' : '↓ ' + percent + '%';
+      updateButton.title = ready ? 'Установить обновление и перезапустить Whithin' : 'Обновление Whithin';
+    };
+    updateButton.addEventListener('pointerdown', e => e.stopPropagation());
+    updateButton.addEventListener('mousedown', e => e.stopPropagation());
+    updateButton.addEventListener('click', e => {
+      e.stopPropagation();
+      if (e.isTrusted && !updateButton.disabled) invoke('desktop_update_restart').catch(console.warn);
+    });
+    let receivedUpdate = false;
+    listen('desktop-update', event => {
+      receivedUpdate = true;
+      renderUpdate(event.payload);
+    }).then(() => invoke('desktop_update_status')).then(state => {
+      if (!receivedUpdate) renderUpdate(state);
+    }).catch(console.warn);
     // Opening one panel hides the other, and the two events may arrive in either order.
     const track = (name) => (event) => {
       if (event.payload) section = name;
@@ -381,6 +407,7 @@
       pillNav = createPillNav(select);
       const name = bar.querySelector('.electron-titlebar-app-name, .titlebar__brand');
       bar.insertBefore(pillNav.nav, name ? name.nextSibling : null);
+      pillNav.nav.after(updateButton);
       pillNav.setSection(section);
       pillNav.mounted();
     };

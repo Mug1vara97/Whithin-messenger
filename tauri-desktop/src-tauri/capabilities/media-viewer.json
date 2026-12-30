@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "media-viewer",
+  "description": "Allows the dedicated media viewer to close its window",
+  "windows": ["media-viewer"],
+  "remote": {
+    "urls": [
+      "https://whithin.ru/media-viewer.html",
+      "http://localhost:*/media-viewer.html",
+      "http://127.0.0.1:*/media-viewer.html"
+    ]
+  },
+  "permissions": ["core:window:allow-close"]
+}

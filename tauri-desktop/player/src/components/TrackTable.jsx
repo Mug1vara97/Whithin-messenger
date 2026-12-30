@@ -5,23 +5,26 @@ import { Icon } from './Icon';
 import { formatTime } from '../lib/format';
 import { isLocalFile, libraryIdFor, useLibrary } from '../store/library';
 import { usePlayer } from '../store/player';
+import { usePlaylists } from '../store/playlists';
 
 /** `queue` is what gets played (defaults to `tracks`); `tracks` must be its prefix. */
-export function TrackTable({ tracks, queue = tracks, source, startIndex = 0, showHeader = true }) {
+export function TrackTable({ tracks, queue = tracks, source, startIndex = 0, showHeader = true, onRemove }) {
+  const { lists, addTrack, error } = usePlaylists();
   const library = useLibrary();
   const toggle = useLibrary((s) => s.toggle);
   const currentId = usePlayer((s) => s.queue[s.index]?.videoId);
   const playing = usePlayer((s) => s.playing);
+  const activeSource = usePlayer((s) => s.source);
   const playList = usePlayer((s) => s.playList);
   const togglePlay = usePlayer((s) => s.togglePlay);
 
   const onRowPlay = (index) => {
-    if (tracks[index].videoId === currentId) togglePlay();
+    if (source === activeSource && tracks[index].videoId === currentId) togglePlay();
     else playList(queue, index, { source });
   };
 
   return (
-    <div className="tracks" role="table">
+    <div className={lists.length && !onRemove ? 'tracks tracks--playlists' : 'tracks'} role="table">
       {showHeader && (
         <div className="tracks__head" role="row">
           <span className="tracks__num">#</span>
@@ -61,6 +64,16 @@ export function TrackTable({ tracks, queue = tracks, source, startIndex = 0, sho
               </span>
             </span>
             <span className="track__save-cell">
+              {onRemove ? (
+                <button className="track__save" type="button" onClick={() => onRemove(track)} aria-label="Убрать из плейлиста">
+                  <Icon name="close" size={18} />
+                </button>
+              ) : lists.length > 0 && (
+                <select className="playlist-picker" aria-label={`Добавить «${track.title}» в плейлист`} value="" onChange={(event) => addTrack(event.target.value, track)}>
+                  <option value="" disabled>В плейлист</option>
+                  {lists.map((list) => <option key={list.id} value={list.id} disabled={list.tracks.some((item) => item.videoId === track.videoId)}>{list.title}</option>)}
+                </select>
+              )}
               {owned && !isLocalFile(track) && (
                 <button
                   type="button"
@@ -100,6 +113,7 @@ export function TrackTable({ tracks, queue = tracks, source, startIndex = 0, sho
           </div>
         );
       })}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

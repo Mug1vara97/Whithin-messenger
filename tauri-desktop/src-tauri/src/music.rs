@@ -1657,6 +1657,34 @@ pub async fn music_home(state: tauri::State<'_, Arc<MusicService>>) -> Result<Ho
 }
 
 #[tauri::command]
+pub async fn music_probe_track(
+    state: tauri::State<'_, Arc<MusicService>>,
+    track_id: String,
+) -> Result<bool, String> {
+    let check = async {
+        for fresh in [false, true] {
+            let Ok(stream) = state.stream_for_playback(&track_id, fresh).await else { continue };
+            if stream.url.starts_with(LOCAL_FILE_PREFIX) {
+                return stream.size > 0;
+            }
+            if let Ok(mut response) = state.http.get(&stream.url)
+                .header("User-Agent", &stream.user_agent)
+                .header("Range", "bytes=0-4095")
+                .send().await
+            {
+                if response.status().is_success() {
+                    if let Ok(Some(bytes)) = response.chunk().await {
+                        if !bytes.is_empty() { return true; }
+                    }
+                }
+            }
+        }
+        false
+    };
+    Ok(tokio::time::timeout(Duration::from_secs(12), check).await.unwrap_or(false))
+}
+
+#[tauri::command]
 pub async fn music_prepare(
     state: tauri::State<'_, Arc<MusicService>>,
     video_id: String,
