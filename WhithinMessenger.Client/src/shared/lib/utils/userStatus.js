@@ -6,8 +6,8 @@ export const PRESENCE_STATUS = {
 };
 
 const STATUS_LABELS = {
-  [PRESENCE_STATUS.ONLINE]: 'Онлайн',
-  [PRESENCE_STATUS.INACTIVE]: 'Не активен',
+  [PRESENCE_STATUS.ONLINE]: 'В сети',
+  [PRESENCE_STATUS.INACTIVE]: 'Нет на месте',
   [PRESENCE_STATUS.DO_NOT_DISTURB]: 'Не беспокоить',
   [PRESENCE_STATUS.OFFLINE]: 'Не в сети'
 };
@@ -72,7 +72,7 @@ export const normalizeUserStatus = (status) => {
 
 export const isUserActiveInFriendsList = (status) => {
   const normalized = normalizeUserStatus(status);
-  return normalized === PRESENCE_STATUS.ONLINE || normalized === PRESENCE_STATUS.INACTIVE;
+  return normalized !== PRESENCE_STATUS.OFFLINE;
 };
 
 export const getUserStatusLabel = (status) => STATUS_LABELS[normalizeUserStatus(status)];
@@ -116,3 +116,7 @@ export const toBackendUserStatus = (status) => {
       return 'Offline';
   }
 };
+
+export const getPreferredStatus = (userId) => normalizeUserStatus(
+  localStorage.getItem(`whithin:user-status:${userId}`) || PRESENCE_STATUS.ONLINE,
+);

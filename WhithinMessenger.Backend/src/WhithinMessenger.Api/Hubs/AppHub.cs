@@ -134,25 +134,24 @@ public partial class AppHub : Hub
 
     private static bool DecrementConnectionCount(Guid userId)
     {
-        if (!ActiveConnections.TryGetValue(userId, out var current))
+        while (ActiveConnections.TryGetValue(userId, out var current))
         {
-            return false;
+            if (current > 1)
+            {
+                if (ActiveConnections.TryUpdate(userId, current - 1, current)) return true;
+            }
+            else if (ActiveConnections.TryRemove(new KeyValuePair<Guid, int>(userId, current)))
+            {
+                return false;
+            }
         }
-
-        if (current <= 1)
-        {
-            ActiveConnections.TryRemove(userId, out _);
-            return false;
-        }
-
-        ActiveConnections.TryUpdate(userId, current - 1, current);
-        return true;
+        return false;
     }
 
     private async Task MarkUserOfflineAsync(Guid userId)
     {
         var user = await _dbContext.Users.FirstOrDefaultAsync(u => u.Id == userId);
-        if (user == null)
+        if (user == null || HasActiveConnection(userId))
         {
             return;
         }

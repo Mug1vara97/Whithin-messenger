@@ -459,6 +459,7 @@ const ChatRoom = ({
     closeContextMenu
   } = useContextMenu();
 
+  const scheduleRef = useRef(null);
   const contextMenuRef = useRef(null);
   useMenuFocus(contextMenu.visible && contextMenu.type === 'message', contextMenuRef);
   const contextMenuPosition = useClampedMenuPosition(
@@ -2412,7 +2413,8 @@ const ChatRoom = ({
                 );
               }
 
-              const headerTime = formatDiscordMessageTimestamp(msg.createdAt);
+              const outgoingBubble = isPrivateChat && !isServerChat && isOwn;
+              const headerTime = outgoingBubble ? formatShortMessageTime(msg.createdAt) : formatDiscordMessageTimestamp(msg.createdAt);
               const isStickerMessage = !msg.forwardedMessage && msg.contentType === 'sticker' && msg.sticker;
               const isPollMessage = !msg.forwardedMessage && msg.contentType === 'poll' && msg.poll;
               const hasTextContent = Boolean(msg.content?.trim()) && !isPollMessage;
@@ -2540,7 +2542,7 @@ const ChatRoom = ({
               return (
                 <div
                   key={msg.messageId}
-                  className={`message ${isOwn ? 'my-message' : 'user-message'} ${
+                  className={`message ${outgoingBubble ? "message--outgoing" : ""} ${isOwn ? 'my-message' : 'user-message'} ${
                     isStickerMessage ? 'message--sticker' : ''
                   } ${isPollMessage ? 'message--poll' : ''} ${isMediaOnly ? 'message--media-only' : ''} ${
                     msg.isPinned ? 'message--pinned' : ''
@@ -3000,12 +3002,18 @@ const ChatRoom = ({
             />
 
             <div className="chat-composer__actions">
-              {!editingMessageId && !replyingToMessage && canSend && <Schedule key={chatId} chat={chatId} text={newMessage} clear={()=>{setNewMessage('');handleComposerTextChange('')}}/>}
+              {!editingMessageId && !replyingToMessage && (canSend || !isServerChat) && <Schedule ref={scheduleRef} key={chatId} chat={chatId} text={newMessage} clear={()=>{setNewMessage('');handleComposerTextChange('')}}/>}
               {showSendAction ? (
                 <button
                   type="submit"
                   className="chat-composer__action-btn chat-composer__action-btn--send"
-                  title={editingMessageId ? 'Сохранить' : 'Отправить'}
+                  title={editingMessageId ? 'Сохранить' : replyingToMessage ? 'Отправить' : 'Отправить · ПКМ для отложенной отправки'}
+                  onContextMenu={event => {
+                    if (!scheduleRef.current) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    scheduleRef.current.open();
+                  }}
                   disabled={!newMessage.trim()}
                 >
                   <SendIcon className="chat-composer__send-icon" />

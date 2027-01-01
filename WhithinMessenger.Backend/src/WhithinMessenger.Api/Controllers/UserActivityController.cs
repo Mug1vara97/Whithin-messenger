@@ -32,6 +32,21 @@ public sealed class UserActivityController(
         return activity is null ? NoContent() : Ok(activity);
     }
 
+    [HttpGet("friends")]
+    public async Task<IActionResult> Friends(CancellationToken cancellationToken)
+    {
+        var me = CurrentUserId;
+        var games = new Dictionary<Guid, Activity>();
+        var links = await friendships.GetFriendsAsync(me, cancellationToken);
+        foreach (var link in links.Where(link => link.Status == FriendshipStatus.Accepted))
+        {
+            var id = link.RequesterId == me ? link.AddresseeId : link.RequesterId;
+            if (await ReadAsync(id, cancellationToken) is { Kind: "game" } game)
+                games[id] = game;
+        }
+        return Ok(games);
+    }
+
     [HttpPut("me")]
     public async Task<IActionResult> Publish(UpdateActivity request, CancellationToken cancellationToken)
     {
@@ -43,8 +58,14 @@ public sealed class UserActivityController(
         }
 
         var previous = await ReadAsync(CurrentUserId, cancellationToken);
-        var activity = new Activity(name, request.Kind,
-            previous?.Name == name && previous.Kind == request.Kind ? previous.StartedAt : DateTimeOffset.UtcNow);
+        var artwork = ActivityCatalogController.IsIconReference(request.ApplicationId, request.IconHash);
+        var now = DateTimeOffset.UtcNow;
+        var start = previous?.Name == name && previous.Kind == request.Kind ? previous.StartedAt : now;
+        if (request.Kind == "game" && request.StartedAt is { } launch &&
+            launch >= now.AddDays(-30) && launch <= now)
+            start = launch.ToUniversalTime();
+        var activity = new Activity(name, request.Kind, start,
+            artwork ? request.ApplicationId : null, artwork ? request.IconHash : null);
         await cache.SetStringAsync(Key(CurrentUserId), JsonSerializer.Serialize(activity),
             new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = Lifetime }, cancellationToken);
         return Ok(activity);
@@ -63,6 +84,6 @@ public sealed class UserActivityController(
         return json is null ? null : JsonSerializer.Deserialize<Activity>(json);
     }
 
-    public sealed record UpdateActivity(string? Name, string? Kind);
-    public sealed record Activity(string Name, string Kind, DateTimeOffset StartedAt);
+    public sealed record UpdateActivity(string? Name, string? Kind, string? ApplicationId = null, string? IconHash = null, DateTimeOffset? StartedAt = null);
+    public sealed record Activity(string Name, string Kind, DateTimeOffset StartedAt, string? ApplicationId = null, string? IconHash = null);
 }

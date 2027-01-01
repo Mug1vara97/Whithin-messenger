@@ -68,6 +68,7 @@ import { AppSoundSettingsSection } from '../../molecules/AppSoundSettingsSection
 import { AudioSettingsSection } from '../../molecules/AudioSettingsSection';
 import { FrostedGlassSettingsSection } from '../../molecules/FrostedGlassSettingsSection/FrostedGlassSettingsSection';
 import { ActiveCallOverlayPositionPicker } from '../../molecules/ActiveCallOverlayPositionPicker/ActiveCallOverlayPositionPicker';
+import ProfileActivity from '../ProfileModal/ProfileActivity';
 import './SettingsModal.css';
 import { appToast } from '../../../lib/utils/appToast';
 
@@ -120,7 +121,7 @@ const SettingsToggle = ({ id, checked, onChange, label, description, disabled = 
   </div>
 );
 
-const SettingsModal = ({ isOpen, onClose, initialTab = 'account', onProfileUpdated }) => {
+const SettingsModal = ({ desktopActivity, isOpen, onClose, initialTab = 'account', onProfileUpdated }) => {
   const navigate = useNavigate();
   const { user, logout } = useAuthContext();
   const userId = user?.id || user?.Id;
@@ -536,6 +537,11 @@ const SettingsModal = ({ isOpen, onClose, initialTab = 'account', onProfileUpdat
       case 'account':
         return (
           <>
+            {desktopActivity?.supported && (
+              <SettingsPanel title="Игровая активность">
+                <ProfileActivity activity={desktopActivity.activity} settings={desktopActivity} />
+              </SettingsPanel>
+            )}
             <SettingsPanel title="Сеансы устройств"><Devices /></SettingsPanel>
             <SettingsPanel title="Логин">
               <SettingsRow

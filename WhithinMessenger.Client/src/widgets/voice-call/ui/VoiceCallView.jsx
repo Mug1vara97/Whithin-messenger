@@ -1,3 +1,4 @@
+import VoiceDuration from '../../../shared/ui/VoiceDuration';
 import CallBrowser from '../../../shared/ui/CallBrowser';
 import React, { useEffect, useMemo, useCallback } from 'react';
 import { People } from '@mui/icons-material';
@@ -326,7 +327,7 @@ const VoiceCallView = ({
     <div className="voice-call-shell">
       <header className="chat-header">
         <div className="header-left">
-          <h2 className="username">{currentCall?.channelName || channelName}</h2>
+          <h2 className="username">{currentCall?.channelName || channelName}<VoiceDuration channelId={channelId} /></h2>
         </div>
         {isInCall && isSameVoiceChannel(currentRoomId,channelId) && <CallBrowser key={channelId} room={channelId} />}
         {serverId && (

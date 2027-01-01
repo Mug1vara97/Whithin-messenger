@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { ProfileModal, SettingsModal } from '../../ui/organisms';
-import { useAuthContext } from './AuthContext';
 import { useDesktopActivity } from '../hooks/useDesktopActivity';
+import { useAuthContext } from './AuthContext';
 import { resolveUserDisplayName } from '../utils/userDisplayNameHelpers';
 import { SOUNDPAD_OPEN_MANAGER_EVENT } from '../soundpad/soundpadPanelEvents';
 import {
@@ -153,6 +153,7 @@ export const ProfileModalProvider = ({ children }) => {
         onProfileUpdated={handleProfileUpdated}
       />
       <SettingsModal
+        desktopActivity={desktopActivity}
         isOpen={showSettings}
         onClose={() => setShowSettings(false)}
         initialTab={settingsInitialTab}

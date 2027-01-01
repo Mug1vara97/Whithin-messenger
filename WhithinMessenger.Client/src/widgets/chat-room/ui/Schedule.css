@@ -1,0 +1,18 @@
+.schedule-trigger { position: relative; }
+.schedule-trigger i { position: absolute; right: 4px; bottom: 4px; background: #ff596e; width: 7px; height: 7px; border-radius: 50%; }
+.schedule-dialog { margin: auto; width: min(390px, 94vw); max-height: 76vh; padding: 20px; border: 1px solid #8389aa33; border-radius: 18px; color: var(--text, #fff); background: var(--background-secondary, #192030); box-shadow: 0 16px 70px #0006; }
+.schedule-dialog::backdrop { background: #04071699; }
+.schedule-dialog header, .schedule-dialog footer, .schedule-fields { display: flex; align-items: center; gap: 10px; }
+.schedule-dialog header { margin-bottom: 20px; }
+.schedule-dialog strong { flex: 1; }
+.schedule-dialog footer { margin-top: 24px; justify-content: flex-end; }
+.schedule-dialog button { background: transparent; color: inherit; border: none; padding: 8px; border-radius: 9px; cursor: pointer; }
+.schedule-dialog button:hover { background: #8995bd26; }
+.schedule-dialog button.schedule-primary { background: var(--primary, #5865f2); color: white; padding: 10px 14px; }
+.schedule-dialog small { opacity: .76; }
+.schedule-fields { margin: 24px 0 12px; }
+.schedule-fields input { min-width: 0; flex: 1 1 auto; background: #8794c215; color: inherit; border: none; border-bottom: 2px solid #838cff; padding: 10px 4px; font: inherit; }
+.schedule-dialog article { border-top: 1px solid #8892b733; padding: 12px 0; overflow-wrap: anywhere; }
+.schedule-dialog article button { float: right; }
+.schedule-dialog p { margin: 8px 0; white-space: pre-wrap; }
+.schedule-dialog [role=alert] { color: #ff8088; }

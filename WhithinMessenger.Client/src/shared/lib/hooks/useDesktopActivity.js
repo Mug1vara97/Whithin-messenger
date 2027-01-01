@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { resolveActivity } from '../utils/gameActivity.mjs';
 import apiClient from '../api/apiClient';
 
 const INTERVAL_MS = 15000;
@@ -12,9 +13,10 @@ export function useDesktopActivity(userId) {
   const [published, setPublished] = useState(false);
   const mutations = useRef(Promise.resolve());
   const publishedFor = useRef(null);
-  const enabled = Boolean(userId && (pref?.userId === userId
-    ? pref.enabled
-    : localStorage.getItem(preferenceKey(userId)) === 'on'));
+  const mode = userId && (pref?.userId === userId
+    ? pref.mode : localStorage.getItem(preferenceKey(userId)));
+  const enabled = mode === 'on' || mode === 'games';
+  const includeApps = mode === 'on';
 
   useEffect(() => {
     const syncSupport = () => setSupported(hasBridge());
@@ -50,26 +52,31 @@ export function useDesktopActivity(userId) {
     }
 
     let current = null;
+    let nextHeartbeat = 0;
     const tick = async () => {
       try {
         const detected = await window.electronAPI.getDesktopActivity();
         if (cancelled) return;
         const previous = current;
-        current = detected ? {
-          ...detected,
-          startedAt: previous?.name === detected.name && previous.kind === detected.kind
-            ? previous.startedAt : new Date().toISOString(),
-        } : null;
-        setActivity(current);
-        if (!routeUnavailable) {
+        current = resolveActivity(includeApps || detected?.kind === 'game' ? detected : null, previous);
+        const changed = current?.name !== previous?.name || current?.kind !== previous?.kind
+          || current?.startedAt !== previous?.startedAt;
+        if (changed) setActivity(current);
+        if (!routeUnavailable && (changed || Date.now() >= nextHeartbeat)) {
+          nextHeartbeat = 0;
           await queue(async () => {
             if (current) {
               publishedFor.current = userId;
-              await apiClient.put('/activity/me', { name: current.name, kind: current.kind });
+              await apiClient.put('/activity/me', {
+                name: current.name, kind: current.kind,
+                startedAt: current.kind === "game" ? current.startedAt : undefined,
+                applicationId: current.applicationId, iconHash: current.iconHash,
+              });
             } else if (publishedFor.current === userId) {
               await apiClient.delete('/activity/me');
               publishedFor.current = null;
             }
+            nextHeartbeat = Date.now() + 20000;
             if (!cancelled) setPublished(Boolean(current));
           });
         }
@@ -77,7 +84,7 @@ export function useDesktopActivity(userId) {
         if (error?.response?.status === 404 || error?.response?.status === 405) routeUnavailable = true;
         if (!cancelled) setPublished(false);
       } finally {
-        if (!cancelled) timer = window.setTimeout(tick, INTERVAL_MS);
+        if (!cancelled) timer = window.setTimeout(tick, 5000);
       }
     };
 
@@ -86,17 +93,28 @@ export function useDesktopActivity(userId) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [userId, enabled, supported]);
+  }, [userId, enabled, supported, includeApps]);
 
-  const setEnabled = (value) => {
+  const setMode = (mode) => {
     if (!userId || !supported) return;
-    localStorage.setItem(preferenceKey(userId), value ? 'on' : 'off');
-    setPref({ userId, enabled: value });
+    localStorage.setItem(preferenceKey(userId), mode);
+    setPref({ userId, mode });
   };
-  return { supported, enabled, setEnabled, activity: enabled ? activity : null, published: enabled && published };
+  const setEnabled = value => setMode(value ? 'games' : 'off');
+  const setIncludeApps = value => setMode(value ? 'on' : 'games');
+  return { supported, enabled, setEnabled, includeApps, setIncludeApps, activity: enabled ? activity : null, published: enabled && published };
+}
+
+export function useFriendGames(enabled) {
+  return useActivityFeed('friends', enabled) || {};
 }
 
 export function useProfileActivity(userId, isOpen) {
+  const data = useActivityFeed(userId, isOpen);
+  return data?.name ? data : null;
+}
+
+function useActivityFeed(userId, isOpen) {
   const [result, setResult] = useState(null);
 
   useEffect(() => {
@@ -108,7 +126,7 @@ export function useProfileActivity(userId, isOpen) {
       try {
         const { data } = await apiClient.get(`/activity/${encodeURIComponent(userId)}`, { signal: controller.signal });
         if (controller.signal.aborted) return;
-        setResult(data?.name ? { userId, activity: data } : null);
+        setResult({ userId, activity: data });
         timer = window.setTimeout(read, INTERVAL_MS);
       } catch (error) {
         if (controller.signal.aborted) return;

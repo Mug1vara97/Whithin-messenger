@@ -10,11 +10,10 @@ import {
 } from '../../../lib/voice/serverVoiceModerationState';
 import {
   getOwnStatusLabel,
-  getUserStatusLabel,
+  getPreferredStatus,
   getUserStatusOptions,
   normalizeUserStatus,
   PRESENCE_STATUS,
-  toBackendUserStatus,
 } from '../../../lib/utils/userStatus';
 import { useAuthContext } from '../../../lib/contexts/AuthContext';
 import { PROFILE_UPDATED_EVENT, useProfileModal } from '../../../lib/contexts/ProfileModalContext';
@@ -37,17 +36,15 @@ const UserPanel = ({
   serverId = null,
 }) => {
   const { user, updateUser } = useAuthContext();
-  const { applyLocalStatus, statusOverrides, resolvePresence } = usePresence();
+  const { applyLocalStatus, resolvePresence, publishPresence } = usePresence();
   const { toggleMute, toggleGlobalAudio, isInCall } = useGlobalCall();
   const isMuted = useCallStore((state) => state.isMuted);
   const isGlobalAudioMuted = useCallStore((state) => state.isGlobalAudioMuted);
   const isServerMuted = useCallStore((state) => selectActiveServerMuted(state, serverId));
   const isServerDeafened = useCallStore((state) => selectActiveServerDeafened(state, serverId));
-
   const [userProfile, setUserProfile] = useState(null);
   const [currentStatus, setCurrentStatus] = useState(PRESENCE_STATUS.ONLINE);
   const [isStatusMenuOpen, setIsStatusMenuOpen] = useState(false);
-  const [, setIsStatusUpdating] = useState(false);
   const { openOwnProfile, openSettings } = useProfileModal();
   const handleOpenOwnProfile = () => {
     const status = normalizeUserStatus(resolvePresence(userId, currentStatusRef.current));
@@ -56,19 +53,18 @@ const UserPanel = ({
   const manualStatusRef = useRef(PRESENCE_STATUS.ONLINE);
   const currentStatusRef = useRef(PRESENCE_STATUS.ONLINE);
   const statusMenuRef = useRef(null);
-  const hasRestoredStatusRef = useRef(false);
 
   const getStorageKey = () => (userId ? `whithin:user-status:${userId}` : 'whithin:user-status');
 
-  const syncAuthDisplayName = (profile) => {
+  const syncAuthDisplayName = React.useCallback((profile) => {
     if (typeof updateUser !== 'function') return;
     const nextDisplayName = resolveProfileDisplayName(profile);
     if (nextDisplayName !== (user?.displayName ?? user?.DisplayName ?? null)) {
       updateUser({ displayName: nextDisplayName });
     }
-  };
+  }, [updateUser, user?.displayName, user?.DisplayName]);
 
-  const fetchUserProfile = async () => {
+  const fetchUserProfile = React.useCallback(async () => {
     if (!userId) return;
     try {
       const data = await userApi.getProfile(userId);
@@ -77,7 +73,7 @@ const UserPanel = ({
     } catch (error) {
       console.error('Error fetching user profile:', error);
     }
-  };
+  }, [userId, syncAuthDisplayName]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -91,96 +87,43 @@ const UserPanel = ({
 
     window.addEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
     return () => window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
-  }, [userId]);
+  }, [userId, syncAuthDisplayName]);
 
   useEffect(() => {
     if (!userId) return;
     fetchUserProfile();
-  }, [userId]);
+  }, [userId, fetchUserProfile]);
+
+  // Keep the manual preference separate from idle and disconnect events.
+  const publishStatus = React.useCallback((status) => {
+    if (!userId) return;
+    currentStatusRef.current = status;
+    setCurrentStatus(status);
+    applyLocalStatus(userId, status);
+    publishPresence(userId, status)
+      .catch(error => console.warn('Presence update failed:', error));
+  }, [userId, applyLocalStatus, publishPresence]);
 
   useEffect(() => {
     if (!userId) return;
-
-    hasRestoredStatusRef.current = false;
-
-    const storageKey = getStorageKey();
-    const savedStatus = localStorage.getItem(storageKey);
-    const normalizedSavedStatus = savedStatus
-      ? normalizeUserStatus(savedStatus)
-      : PRESENCE_STATUS.ONLINE;
-
-    setCurrentStatus(normalizedSavedStatus);
-    manualStatusRef.current = normalizedSavedStatus;
-    currentStatusRef.current = normalizedSavedStatus;
-    applyLocalStatus(userId, normalizedSavedStatus);
-  }, [userId, applyLocalStatus]);
-
-  // Restore preferred status to the server on connect (including Invisible / Offline).
-  useEffect(() => {
-    if (!userId || hasRestoredStatusRef.current) return undefined;
-
-    let cancelled = false;
-    hasRestoredStatusRef.current = true;
-
-    const restorePreferredStatus = async () => {
-      const storageKey = getStorageKey();
-      const savedStatus = normalizeUserStatus(
-        localStorage.getItem(storageKey) || PRESENCE_STATUS.ONLINE,
-      );
-
-      setCurrentStatus(savedStatus);
-      currentStatusRef.current = savedStatus;
-      manualStatusRef.current = savedStatus;
-      applyLocalStatus(userId, savedStatus);
-
-      try {
-        await userApi.updateStatus(userId, toBackendUserStatus(savedStatus));
-      } catch (error) {
-        if (!cancelled) {
-          console.error('Error restoring user status on connect:', error);
-        }
-      }
+    const preferred = getPreferredStatus(userId);
+    manualStatusRef.current = preferred;
+    currentStatusRef.current = preferred;
+    setCurrentStatus(preferred);
+    applyLocalStatus(userId, preferred);
+    const syncTab = event => {
+      if (event.key !== `whithin:user-status:${userId}`) return;
+      const next = getPreferredStatus(userId);
+      manualStatusRef.current = next;
+      currentStatusRef.current = next;
+      setCurrentStatus(next);
+      applyLocalStatus(userId, next);
     };
-
-    restorePreferredStatus();
-
+    window.addEventListener('storage', syncTab);
     return () => {
-      cancelled = true;
+      window.removeEventListener('storage', syncTab);
     };
   }, [userId, applyLocalStatus]);
-
-  // Sync own status from PresenceContext (other sessions / server broadcasts).
-  // Do not overwrite manual Invisible/Offline with a spurious Online from connect races.
-  useEffect(() => {
-    if (!userId) return;
-    const key = String(userId);
-    const remoteStatus = statusOverrides[key];
-    if (remoteStatus === undefined) return;
-
-    const normalized = normalizeUserStatus(remoteStatus);
-    if (normalized === currentStatusRef.current) return;
-
-    if (
-      manualStatusRef.current === PRESENCE_STATUS.OFFLINE &&
-      normalized === PRESENCE_STATUS.ONLINE
-    ) {
-      // Keep Invisible locally and push preferred offline back to the server.
-      setCurrentStatus(PRESENCE_STATUS.OFFLINE);
-      currentStatusRef.current = PRESENCE_STATUS.OFFLINE;
-      localStorage.setItem(getStorageKey(), PRESENCE_STATUS.OFFLINE);
-      applyLocalStatus(userId, PRESENCE_STATUS.OFFLINE);
-      void userApi
-        .updateStatus(userId, toBackendUserStatus(PRESENCE_STATUS.OFFLINE))
-        .catch((error) => {
-          console.error('Error re-asserting offline status:', error);
-        });
-      return;
-    }
-
-    setCurrentStatus(normalized);
-    currentStatusRef.current = normalized;
-    localStorage.setItem(getStorageKey(), normalized);
-  }, [userId, statusOverrides, applyLocalStatus]);
 
   useEffect(() => {
     if (!isStatusMenuOpen) return undefined;
@@ -208,132 +151,38 @@ const UserPanel = ({
     return () => document.removeEventListener('keydown', handleEscapeClose);
   }, [isStatusMenuOpen]);
 
-  const applyStatus = async (statusValue, isManualChange = false) => {
-    const normalizedStatus = normalizeUserStatus(statusValue);
-    const storageKey = getStorageKey();
-
-    setCurrentStatus(normalizedStatus);
-    currentStatusRef.current = normalizedStatus;
-    localStorage.setItem(storageKey, normalizedStatus);
-    applyLocalStatus(userId, normalizedStatus);
-
-    if (isManualChange) {
-      manualStatusRef.current = normalizedStatus;
-    }
-
-    if (!userId) return;
-
-    try {
-      setIsStatusUpdating(true);
-      await userApi.updateStatus(userId, toBackendUserStatus(normalizedStatus));
-    } catch (error) {
-      console.error('Error updating user status:', error);
-    } finally {
-      setIsStatusUpdating(false);
-    }
-  };
-
-  const handleStatusChange = async (statusValue) => {
+  const handleStatusChange = status => {
     setIsStatusMenuOpen(false);
-    await applyStatus(statusValue, true);
+    manualStatusRef.current = status;
+    localStorage.setItem(getStorageKey(), status);
+    publishStatus(status);
   };
 
   useEffect(() => {
-    if (!userId) return undefined;
-
-    let idleTimerId = null;
-
-    const clearIdleTimer = () => {
-      if (idleTimerId) {
-        window.clearTimeout(idleTimerId);
-        idleTimerId = null;
-      }
-    };
-
-    const scheduleIdleTimer = () => {
-      clearIdleTimer();
-
-      if (isInCall || useCallStore.getState().isInCall) {
-        return;
-      }
-
-      if (document.hidden) {
-        return;
-      }
-
-      idleTimerId = window.setTimeout(() => {
-        if (document.hidden || useCallStore.getState().isInCall) {
-          return;
-        }
-        if (
-          manualStatusRef.current === PRESENCE_STATUS.ONLINE &&
-          currentStatusRef.current === PRESENCE_STATUS.ONLINE
-        ) {
-          applyStatus(PRESENCE_STATUS.INACTIVE);
+    if (!userId) return;
+    let timer;
+    const activity = () => {
+      clearTimeout(timer);
+      if (manualStatusRef.current !== PRESENCE_STATUS.ONLINE) return;
+      if (currentStatusRef.current === PRESENCE_STATUS.INACTIVE) publishStatus(PRESENCE_STATUS.ONLINE);
+      if (isInCall) return;
+      timer = window.setTimeout(() => {
+        if (manualStatusRef.current === PRESENCE_STATUS.ONLINE && !useCallStore.getState().isInCall) {
+          publishStatus(PRESENCE_STATUS.INACTIVE);
         }
       }, INACTIVITY_TIMEOUT_MS);
     };
-
-    const resetIdleTimer = () => {
-      if (
-        manualStatusRef.current === PRESENCE_STATUS.ONLINE &&
-        currentStatusRef.current === PRESENCE_STATUS.INACTIVE
-      ) {
-        applyStatus(PRESENCE_STATUS.ONLINE);
-      }
-
-      scheduleIdleTimer();
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        clearIdleTimer();
-        if (
-          !useCallStore.getState().isInCall
-          && manualStatusRef.current === PRESENCE_STATUS.ONLINE
-          && currentStatusRef.current === PRESENCE_STATUS.ONLINE
-        ) {
-          applyStatus(PRESENCE_STATUS.INACTIVE);
-        }
-        return;
-      }
-
-      if (
-        manualStatusRef.current === PRESENCE_STATUS.ONLINE &&
-        currentStatusRef.current === PRESENCE_STATUS.INACTIVE
-      ) {
-        applyStatus(PRESENCE_STATUS.ONLINE);
-      }
-      scheduleIdleTimer();
-    };
-
-    const events = ['mousemove', 'keydown', 'mousedown', 'touchstart', 'scroll'];
-    events.forEach((eventName) => {
-      window.addEventListener(eventName, resetIdleTimer, { passive: true });
-    });
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    scheduleIdleTimer();
-
+    const visible = () => { if (!document.hidden) activity(); };
+    const events = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'focus', 'click'];
+    events.forEach(name => window.addEventListener(name, activity, { passive: true }));
+    document.addEventListener('visibilitychange', visible);
+    activity();
     return () => {
-      clearIdleTimer();
-      events.forEach((eventName) => {
-        window.removeEventListener(eventName, resetIdleTimer);
-      });
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      clearTimeout(timer);
+      events.forEach(name => window.removeEventListener(name, activity));
+      document.removeEventListener('visibilitychange', visible);
     };
-  }, [userId, isInCall]);
-
-  useEffect(() => {
-    if (!isInCall || !userId) return;
-
-    if (
-      manualStatusRef.current === PRESENCE_STATUS.ONLINE &&
-      currentStatusRef.current === PRESENCE_STATUS.INACTIVE
-    ) {
-      applyStatus(PRESENCE_STATUS.ONLINE);
-    }
-  }, [isInCall, userId]);
+  }, [userId, isInCall, publishStatus]);
 
   if (!userId) return null;
 

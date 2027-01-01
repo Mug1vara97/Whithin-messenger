@@ -1,3 +1,4 @@
+import { useFriendGames } from '../../../shared/lib/hooks/useDesktopActivity';
 import React, { useMemo, useState } from 'react';
 import { PersonAdd } from '@mui/icons-material';
 import { useFriends, useFriendRequests } from '../../../entities/friend';
@@ -14,6 +15,7 @@ const FriendsPanel = ({ onStartChat }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddFriendModal, setShowAddFriendModal] = useState(false);
   const { friends, loading, error, removeFriend } = useFriends();
+  const games = useFriendGames(Boolean(friends?.length));
   const { pendingRequests, sentRequests, acceptRequest, declineRequest, sendRequest } = useFriendRequests();
   const { blockedUsers, loading: blockedLoading, unblockUser } = useUserBlocks();
   const { resolvePresence, statusOverrides } = usePresence();
@@ -102,7 +104,7 @@ const FriendsPanel = ({ onStartChat }) => {
       {items.map((friend) => (
         <FriendItem
           key={friend.userId}
-          friend={friend}
+          friend={friend} game={games[friend.userId]}
           onRemoveFriend={handleRemoveFriend}
           onStartChat={onStartChat}
         />

@@ -1,3 +1,4 @@
+import { useFriendGames } from '../../../shared/lib/hooks/useDesktopActivity';
 import React, { useState } from 'react';
 import { PersonAdd, Search } from '@mui/icons-material';
 import { useFriends } from '../../../entities/friend';
@@ -8,6 +9,7 @@ import './FriendsList.css';
 
 const FriendsList = ({ onStartChat, onAddFriend }) => {
   const { friends, loading, error, removeFriend } = useFriends();
+  const games = useFriendGames(Boolean(friends?.length));
   const [searchQuery, setSearchQuery] = useState('');
 
   const filteredFriends = friends.filter(friend =>
@@ -80,7 +82,7 @@ const FriendsList = ({ onStartChat, onAddFriend }) => {
           filteredFriends.map(friend => (
             <FriendItem
               key={friend.userId}
-              friend={friend}
+              friend={friend} game={games[friend.userId]}
               onRemoveFriend={handleRemoveFriend}
               onStartChat={onStartChat}
             />

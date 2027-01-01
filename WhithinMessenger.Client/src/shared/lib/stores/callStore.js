@@ -2265,6 +2265,7 @@ export const useCallStore = create(
               set({
                 currentCallServerId: normalizedServerId,
                 currentCall: {
+                  joinedAt: state.currentCall?.joinedAt ?? new Date().toISOString(),
                   channelId: normalizedRoomId,
                   channelName: finalChannelName,
                   serverId: normalizedServerId,
@@ -2357,6 +2358,7 @@ export const useCallStore = create(
               isInCall: true,
               error: null,
               currentCall: {
+                joinedAt: new Date().toISOString(),
                 channelId: normalizedRoomId,
                 channelName: finalChannelName,
                 serverId: serverId ? String(serverId) : null,

@@ -1,3 +1,4 @@
+import useElapsedTime from '../../../lib/hooks/useElapsedTime';
 import React, { useEffect, useState } from 'react';
 import { PersonOff, MoreVert, Check, Close, Block, ChatBubbleOutline } from '@mui/icons-material';
 import UserAvatar from '../../atoms/UserAvatar';
@@ -10,6 +11,7 @@ import './FriendItem.css';
 
 const FriendItem = ({
   friend,
+  game,
   onRemoveFriend,
   onStartChat,
   onAccept,
@@ -89,7 +91,7 @@ const FriendItem = ({
           <div className="friend-item__name">{profileUsername}</div>
           {!isRequest && (
             <div className="friend-item__status">
-              {presence.normalized === PRESENCE_STATUS.OFFLINE && lastSeen
+              {game ? <FriendGame game={game} /> : presence.normalized === PRESENCE_STATUS.OFFLINE && lastSeen
                 ? `Был в сети ${formatLastSeen(lastSeen)}`
                 : presence.label}
             </div>
@@ -155,9 +157,9 @@ const FriendItem = ({
       )}
 
       {showContextMenu && (
-        <div className="friend-item__context-menu">
+        <div className="friend-item__context-menu whithin-menu">
           <button
-            className="friend-item__context-item"
+            className="friend-item__context-item danger"
             onClick={() => {
               onRemoveFriend?.(friend.userId);
               setShowContextMenu(false);
@@ -174,3 +176,15 @@ const FriendItem = ({
 };
 
 export default FriendItem;
+
+function FriendGame({ game }) {
+  const elapsed = useElapsedTime(game.startedAt);
+  return (
+    <span style={{ display: 'flex', gap: 6, fontVariantNumeric: 'tabular-nums' }}>
+      <span title={game.name} style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+        Играет в {game.name}
+      </span>
+      {elapsed && <span>{elapsed}</span>}
+    </span>
+  );
+}

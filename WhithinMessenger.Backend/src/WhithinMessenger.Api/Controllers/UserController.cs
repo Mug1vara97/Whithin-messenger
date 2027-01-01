@@ -31,6 +31,26 @@ public class UserController : ControllerBase
         _mediator = mediator;
         _presenceBroadcast = presenceBroadcast;
     }
+    [HttpGet("presence")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Presence(
+        [FromServices] WhithinMessenger.Application.Services.IProfileAudienceResolver audience,
+        [FromServices] WhithinMessenger.Application.Services.IUserBlockService blocks,
+        CancellationToken cancellationToken)
+    {
+        if (HttpContext.Items["UserId"] is not Guid viewer) return Unauthorized();
+        var ids = await audience.GetAudienceUserIdsAsync(viewer, cancellationToken);
+        ids.Remove(viewer);
+        ids.ExceptWith(await blocks.GetBlockedUserIdsAsync(viewer, cancellationToken));
+        ids.ExceptWith(await blocks.GetBlockerUserIdsAsync(viewer, cancellationToken));
+        var users = await _context.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+            .Select(u => new { userId = u.Id, u.Status, u.LastSeen })
+            .ToListAsync(cancellationToken);
+        return Ok(users.Select(u => new {
+            u.userId, status = u.Status.ToString().ToLowerInvariant(), lastSeen = u.LastSeen
+        }));
+    }
+
     [HttpGet("profile")]
     public IActionResult GetProfile()
     {
