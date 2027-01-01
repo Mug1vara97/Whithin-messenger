@@ -4,6 +4,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopActivity {
     name: String,
+    started_at_ms: Option<u64>,
     kind: &'static str,
     application_id: Option<String>,
     icon_hash: Option<String>,
@@ -11,6 +12,32 @@ pub(crate) struct DesktopActivity {
 
 #[cfg(windows)]
 mod discord_catalog;
+#[cfg(windows)]
+mod installed_games;
+
+#[cfg(windows)]
+fn process_start(pid: u32) -> Option<u64> {
+    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows::Win32::System::Threading::{OpenProcess, GetProcessTimes, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut creation = FILETIME::default();
+        let result = GetProcessTimes(handle, &mut creation, &mut FILETIME::default(),
+            &mut FILETIME::default(), &mut FILETIME::default());
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        let ticks = (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
+        ticks.checked_sub(116_444_736_000_000_000).map(|value| value / 10_000)
+    }
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn current_process_started_before_now() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    let start = process_start(std::process::id()).unwrap() as u128;
+    assert!(start <= now && now - start < 86_400_000);
+}
 
 #[cfg(windows)]
 const APPS: &[(&str, &str)] = &[
@@ -107,7 +134,7 @@ fn detect_activity(catalog: &discord_catalog::Catalog) -> Result<Option<DesktopA
         };
         let mut next = Process32FirstW(snapshot, &mut entry).is_ok();
         let mut foreground = None;
-        let mut games = std::collections::HashMap::new();
+        let mut games = Vec::new();
         while next {
             let pid = entry.th32ProcessID;
             if pid != own_pid && (pid == foreground_pid || visible.contains(&pid)) {
@@ -115,28 +142,37 @@ fn detect_activity(catalog: &discord_catalog::Catalog) -> Result<Option<DesktopA
                 if ProcessIdToSessionId(pid, &mut session).is_ok() && session == own_session {
                     let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
                     let executable = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
-                    let game = catalog.identify(&executable, || process_image(pid));
+                    let game = catalog.identify(&executable, || process_image(pid))
+                        .or_else(|| installed_games::identify(&process_image(pid)?).map(|name| DesktopActivity {
+                            name, kind: "game", started_at_ms: None, application_id: None, icon_hash: None,
+                        }))
+                        .map(|mut game| {
+                            game.started_at_ms = process_start(pid);
+                            game
+                        });
                     if pid == foreground_pid {
                         foreground = game.or_else(|| APPS.iter().find(|(file, _)| *file == executable).map(|(_, name)| DesktopActivity {
                             name: (*name).into(),
                             kind: "app",
+                            started_at_ms: None,
                             application_id: None,
                             icon_hash: None,
                         }));
-                        if foreground.is_some() {
+                        if foreground.as_ref().is_some_and(|item| item.kind == "game") {
                             break;
                         }
                     } else if let Some(game) = game {
-                        games.insert(game.application_id.clone(), game);
+                        games.push(game);
                     }
                 }
             }
             next = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = CloseHandle(snapshot);
-        Ok(foreground.or_else(|| {
-            if games.len() == 1 { games.into_values().next() } else { None }
-        }))
+        Ok(match foreground {
+            Some(item) if item.kind == "game" => Some(item),
+            app => games.into_iter().max_by_key(|game| game.started_at_ms).or(app),
+        })
     }
 }
 

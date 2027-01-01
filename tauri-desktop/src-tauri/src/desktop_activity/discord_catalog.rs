@@ -33,6 +33,7 @@ impl Catalog {
             let activity = Arc::new(DesktopActivity {
                 name: app.name,
                 kind: "game",
+                started_at_ms: None,
                 application_id: Some(app.id),
                 icon_hash: app.icon_hash,
             });
