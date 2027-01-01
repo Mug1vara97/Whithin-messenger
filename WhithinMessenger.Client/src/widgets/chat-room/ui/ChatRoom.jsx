@@ -2413,8 +2413,7 @@ const ChatRoom = ({
                 );
               }
 
-              const outgoingBubble = isPrivateChat && !isServerChat && isOwn;
-              const headerTime = outgoingBubble ? formatShortMessageTime(msg.createdAt) : formatDiscordMessageTimestamp(msg.createdAt);
+              const headerTime = formatDiscordMessageTimestamp(msg.createdAt);
               const isStickerMessage = !msg.forwardedMessage && msg.contentType === 'sticker' && msg.sticker;
               const isPollMessage = !msg.forwardedMessage && msg.contentType === 'poll' && msg.poll;
               const hasTextContent = Boolean(msg.content?.trim()) && !isPollMessage;
@@ -2542,7 +2541,7 @@ const ChatRoom = ({
               return (
                 <div
                   key={msg.messageId}
-                  className={`message ${outgoingBubble ? "message--outgoing" : ""} ${isOwn ? 'my-message' : 'user-message'} ${
+                  className={`message ${isOwn ? 'my-message' : 'user-message'} ${
                     isStickerMessage ? 'message--sticker' : ''
                   } ${isPollMessage ? 'message--poll' : ''} ${isMediaOnly ? 'message--media-only' : ''} ${
                     msg.isPinned ? 'message--pinned' : ''

@@ -1,0 +1,2 @@
+WhithinMessenger.Client/src/widgets/chat-room/ui/ChatRoom.jsx
+WhithinMessenger.Client/src/widgets/chat-room/ui/ChatRoom.css
